@@ -50,6 +50,8 @@ jobs:
         run: npm run build
 
       - name: E2E Tests (Playwright inkl. 4-Kontext-P2P)
+        env:
+          VITE_BASE_PATH: /
         run: npm run test:e2e
 
       - name: Production Build für GitHub Pages
