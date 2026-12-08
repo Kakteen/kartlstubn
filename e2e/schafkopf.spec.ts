@@ -37,24 +37,28 @@ test.describe('Stammtisch Schafkopf E2E', () => {
     await expect(page.getByText('Runde 1', {exact: true})).toBeVisible();
 
     // Warten bis Mensch irgendwann dran ist, Tipp & Undo testen und Runde zu Ende spielen
+    let sawTip = false;
     let sawUndoAvailable = false;
-    for (let step = 0; step < 120; step++) {
+    for (let step = 0; step < 240; step++) {
       const nextRoundVisible = await page
         .getByRole('button', {name: /Nächste Runde/i})
         .isVisible()
         .catch(() => false);
       if (nextRoundVisible) break;
 
-      const tipBtn = page.getByRole('button', {name: /Tipp|Spielvorschlag/i});
-      if (await tipBtn.isEnabled().catch(() => false)) {
-        await tipBtn.click();
-        await expect(page.getByText(/Vorschlag:/)).toBeVisible();
+      if (!sawTip) {
+        const tipBtn = page.getByRole('button', {name: /Tipp|Spielvorschlag/i});
+        if (await tipBtn.isEnabled({timeout: 250}).catch(() => false)) {
+          sawTip = true;
+          await tipBtn.click();
+          await expect(page.getByText(/Vorschlag:/)).toBeVisible();
+        }
       }
 
       const acted = await playHumanTurnIfActive(page);
       if (acted && !sawUndoAvailable) {
         const undoBtn = page.getByRole('button', {name: 'Zurück', exact: true});
-        if (await undoBtn.isEnabled().catch(() => false)) {
+        if (await undoBtn.isEnabled({timeout: 250}).catch(() => false)) {
           sawUndoAvailable = true;
           await undoBtn.click();
           // Nach Undo muss derselbe Spieler wieder dran sein
@@ -62,12 +66,13 @@ test.describe('Stammtisch Schafkopf E2E', () => {
         }
       }
 
-      await page.waitForTimeout(250);
+      await page.waitForTimeout(200);
     }
 
     await expect(page.getByRole('button', {name: /Nächste Runde/i})).toBeVisible({
       timeout: 30_000,
     });
+    expect(sawTip).toBe(true);
     expect(sawUndoAvailable).toBe(true);
   });
 

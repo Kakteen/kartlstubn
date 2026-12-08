@@ -23,7 +23,8 @@ const executablePath = detectInstalledChromium();
 
 export default defineConfig({
   testDir: './e2e',
-  timeout: 90_000,
+  reporter: 'list',
+  timeout: 120_000,
   expect: {
     timeout: 15_000,
   },
@@ -31,6 +32,7 @@ export default defineConfig({
   retries: 0,
   use: {
     baseURL: 'http://127.0.0.1:4173',
+    actionTimeout: 10_000,
     headless: true,
     viewport: {width: 1280, height: 800},
     launchOptions: {
