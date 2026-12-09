@@ -650,4 +650,103 @@ describe('Datenschutz (PlayerView) & Bot-Simulation', () => {
     );
     expect(winner).toBe(2);
   });
+
+  it('erzwingt Trumpfzwang und Farbzwang exakt in Sauspiel, Wenz, Geier und Farbsolo', () => {
+    const baseState = createRoundState({
+      dealer: 0,
+      rules: {...DEFAULT_RULES, klopfen: false, kontraRe: false},
+    });
+
+    // 1. Sauspiel: Wird Eichel-Ober angespielt, zählt das als Trumpf -> Herz-7 muss bedient werden, Eichel-Sau darf NICHT!
+    const sauspielState: GameState = {
+      ...baseState,
+      phase: 'playing',
+      contract: {type: 'sauspiel', calledSuit: 'gras'},
+      declarerSeat: 1,
+      partnerSeat: 3,
+      hands: [
+        [c('herz', '7'), c('eichel', 'sau')],
+        [c('eichel', 'ober'), c('gras', '7')],
+        [c('schellen', '7'), c('gras', '8')],
+        [c('gras', 'sau'), c('gras', '9')],
+      ],
+      currentTurn: 0,
+      currentTrick: {
+        leader: 1,
+        plays: [{seat: 1, card: c('eichel', 'ober')}],
+        winner: null,
+        points: 0,
+      },
+    };
+    expect(getLegalCards(sauspielState, 0).map((x) => x.id)).toEqual(['herz-7']);
+
+    // 2. Wenz: Ober sind KEIN Trumpf! Wird Eichel-Sau angespielt, muss Eichel-Ober bedienen; Gras-Unter darf NICHT gespielt werden.
+    const wenzState: GameState = {
+      ...baseState,
+      phase: 'playing',
+      contract: {type: 'wenz', tout: false},
+      declarerSeat: 1,
+      partnerSeat: null,
+      hands: [
+        [c('eichel', 'ober'), c('gras', 'unter'), c('herz', '7')],
+        [c('eichel', 'sau'), c('gras', '7')],
+        [c('schellen', '7'), c('gras', '8')],
+        [c('gras', 'sau'), c('gras', '9')],
+      ],
+      currentTurn: 0,
+      currentTrick: {
+        leader: 1,
+        plays: [{seat: 1, card: c('eichel', 'sau')}],
+        winner: null,
+        points: 0,
+      },
+    };
+    expect(getLegalCards(wenzState, 0).map((x) => x.id)).toEqual(['eichel-ober']);
+
+    // 3. Geier: Unter sind KEIN Trumpf! Wird Eichel-10 angespielt, muss Eichel-Unter bedienen.
+    const geierState: GameState = {
+      ...baseState,
+      phase: 'playing',
+      contract: {type: 'geier', tout: false},
+      declarerSeat: 1,
+      partnerSeat: null,
+      hands: [
+        [c('eichel', 'unter'), c('herz', 'ober'), c('schellen', '7')],
+        [c('eichel', '10'), c('gras', '7')],
+        [c('schellen', '7'), c('gras', '8')],
+        [c('gras', 'sau'), c('gras', '9')],
+      ],
+      currentTurn: 0,
+      currentTrick: {
+        leader: 1,
+        plays: [{seat: 1, card: c('eichel', '10')}],
+        winner: null,
+        points: 0,
+      },
+    };
+    expect(getLegalCards(geierState, 0).map((x) => x.id)).toEqual(['eichel-unter']);
+
+    // 4. Farbsolo (Eichel-Solo): Herz-Sau ist KEIN Trumpf -> auf Herz-7 muss Herz-Sau bedienen, Eichel-9 darf nicht.
+    const soloState: GameState = {
+      ...baseState,
+      phase: 'playing',
+      contract: {type: 'farbsolo', suit: 'eichel', tout: false},
+      declarerSeat: 1,
+      partnerSeat: null,
+      hands: [
+        [c('herz', 'sau'), c('eichel', '9')],
+        [c('herz', '7'), c('eichel', '8')],
+        [c('schellen', '7'), c('gras', '8')],
+        [c('gras', 'sau'), c('gras', '9')],
+      ],
+      currentTurn: 0,
+      currentTrick: {
+        leader: 1,
+        plays: [{seat: 1, card: c('herz', '7')}],
+        winner: null,
+        points: 0,
+      },
+    };
+    expect(getLegalCards(soloState, 0).map((x) => x.id)).toEqual(['herz-sau']);
+  });
 });

@@ -1,5 +1,6 @@
 import React, {useState} from 'react';
 import {
+  ArrowLeft,
   BookOpen,
   Compass,
   Play,
@@ -107,7 +108,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({onOpenMultiplayerLobby}) 
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-8 py-6 sm:py-10 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-8 py-5 sm:py-8 grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-start">
+        <div className="lg:col-span-12 flex items-center justify-between gap-4">
+          <a
+            href="https://kakteen.github.io/Kakteen-Lobby/"
+            className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] rounded-xl bg-black/35 hover:bg-black/50 border border-white/15 text-sm font-semibold text-stone-100 transition-colors whitespace-nowrap shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>Zurück zur Lobby</span>
+          </a>
+        </div>
+
         {/* Left Column: Hero & Play Modes */}
         <section className="lg:col-span-7 space-y-6">
           <div className="space-y-3">

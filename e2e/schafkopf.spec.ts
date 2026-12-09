@@ -27,6 +27,14 @@ test.describe('Stammtisch Schafkopf E2E', () => {
 
     await expect(page.getByText('Stammtisch Schafkopf')).toBeVisible();
 
+    // Link zurück zur Kakteen-Lobby prüfen
+    const backLobbyLink = page.getByRole('link', {name: /Zurück zur Lobby/i});
+    await expect(backLobbyLink).toBeVisible();
+    await expect(backLobbyLink).toHaveAttribute(
+      'href',
+      'https://kakteen.github.io/Kakteen-Lobby/',
+    );
+
     // Kurztutorial öffnen und schließen
     await page.getByRole('button', {name: 'Tutorial'}).click();
     await expect(page.getByText('1. Die höchsten Trümpfe: Ober vor Unter')).toBeVisible();
@@ -36,9 +44,10 @@ test.describe('Stammtisch Schafkopf E2E', () => {
     await page.getByRole('button', {name: /Solo gegen Bots spielen/i}).click();
     await expect(page.getByText('Runde 1', {exact: true})).toBeVisible();
 
-    // Warten bis Mensch irgendwann dran ist, Tipp & Undo testen und Runde zu Ende spielen
+    // Warten bis Mensch irgendwann dran ist, Tipp, gesperrte Karten & Undo testen und Runde zu Ende spielen
     let sawTip = false;
     let sawUndoAvailable = false;
+    let verifiedLockedCard = false;
     for (let step = 0; step < 240; step++) {
       const nextRoundVisible = await page
         .getByRole('button', {name: /Nächste Runde/i})
@@ -52,6 +61,17 @@ test.describe('Stammtisch Schafkopf E2E', () => {
           sawTip = true;
           await tipBtn.click();
           await expect(page.getByText(/Vorschlag:/)).toBeVisible();
+        }
+      }
+
+      if (!verifiedLockedCard) {
+        const lockedCard = page.locator('button[data-card-id][data-locked="true"]').first();
+        if (await lockedCard.isVisible().catch(() => false)) {
+          verifiedLockedCard = true;
+          await expect(lockedCard).toBeDisabled();
+          const beforeCount = await page.locator('button[data-card-id]').count();
+          await lockedCard.click({force: true});
+          await expect(page.locator('button[data-card-id]')).toHaveCount(beforeCount);
         }
       }
 
@@ -181,6 +201,76 @@ test.describe('Stammtisch Schafkopf E2E', () => {
     } finally {
       await Promise.all(contexts.map((ctx) => ctx.close()));
       await Promise.all([relay.close(), stun.close()]);
+    }
+  });
+
+  test('Multiplayer Relay-Fallback bei blockiertem WebRTC', async ({browser}) => {
+    const relay = await startLocalNostrRelay();
+    const relayParam = `?relay=${encodeURIComponent(relay.url)}`;
+
+    const contexts = await Promise.all([
+      browser.newContext({viewport: {width: 1024, height: 768}}),
+      browser.newContext({viewport: {width: 1024, height: 768}}),
+    ]);
+
+    try {
+      // WebRTC in beiden Kontexten hart blockieren (simuliert strenges NAT/Firewall)
+      for (const ctx of contexts) {
+        await ctx.addInitScript(() => {
+          const BlockedRTC = function () {
+            throw new DOMException('WebRTC blocked', 'NotSupportedError');
+          };
+          Object.defineProperty(window, 'RTCPeerConnection', {
+            value: BlockedRTC,
+            configurable: true,
+          });
+        });
+      }
+
+      const [hostPage, guestPage] = await Promise.all(contexts.map((ctx) => ctx.newPage()));
+
+      await hostPage.goto(`/${relayParam}`);
+      await hostPage.getByPlaceholder('z. B. Lukas').fill('HostHans');
+      await hostPage.getByRole('button', {name: /Mehrspieler-Lobby/i}).click();
+      await hostPage.getByRole('button', {name: /Tisch erstellen/i}).click();
+
+      const codeLocator = hostPage.locator('span.tracking-\\[0\\.2em\\]');
+      await expect(codeLocator).toBeVisible();
+      const roomCode = (await codeLocator.textContent())?.trim() ?? '';
+
+      // Gast fügt komplette Einladungs-URL ein statt nur des 5-stelligen Codes
+      await guestPage.goto(`/${relayParam}`);
+      await guestPage.getByPlaceholder('z. B. Lukas').fill('GastGabi');
+      await guestPage.getByRole('button', {name: /Mehrspieler-Lobby/i}).click();
+      await guestPage.getByPlaceholder('z. B. K7M4P').fill(
+        `https://kakteen.github.io/kartlstubn/#room=${roomCode}`,
+      );
+      await guestPage.getByRole('button', {name: /Raum beitreten/i}).click();
+
+      await expect(hostPage.getByText('Platz 2: GastGabi')).toBeVisible({timeout: 15_000});
+      await expect(guestPage.getByText(/Verschlüsseltes Relay/i)).toBeVisible({timeout: 15_000});
+
+      await hostPage.getByRole('button', {name: /Spiel jetzt starten/i}).click();
+
+      await expect(guestPage.getByText(`Raum ${roomCode}`)).toBeVisible({timeout: 15_000});
+      await expect(guestPage.locator('button[data-card-id], div[data-card-id]')).toHaveCount(4);
+
+      let playedOverRelay = false;
+      for (let tick = 0; tick < 60; tick++) {
+        await playHumanTurnIfActive(hostPage);
+        const guestCanPlayCard =
+          (await guestPage.locator('button[data-card-id][data-playable="true"]').count()) > 0;
+        const guestActed = await playHumanTurnIfActive(guestPage);
+        if (guestCanPlayCard && guestActed) {
+          playedOverRelay = true;
+          break;
+        }
+        await guestPage.waitForTimeout(200);
+      }
+      expect(playedOverRelay).toBe(true);
+    } finally {
+      await Promise.all(contexts.map((ctx) => ctx.close()));
+      await relay.close();
     }
   });
 });

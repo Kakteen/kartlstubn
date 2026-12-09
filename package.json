@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
+    "@noble/secp256k1": "^3.3.0",
     "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.3.3",
     "@types/qrcode": "^1.5.6",

@@ -684,7 +684,7 @@ export const GameTable: React.FC = () => {
                 const isPlayingPhase = view.phase === 'playing';
                 const canPlayThis =
                   isMyTurn && isPlayingPhase && legalCardIds.has(card.id);
-                const isDimmed =
+                const isLocked =
                   isMyTurn && isPlayingPhase && !legalCardIds.has(card.id);
                 const isCardTrump = isTrump(card, view.contract);
 
@@ -697,21 +697,19 @@ export const GameTable: React.FC = () => {
                     className={
                       idx === 0
                         ? ''
-                        : '-ml-[26px] sm:-ml-5 md:-ml-3 transition-all'
+                        : '-ml-[24px] sm:-ml-5 md:-ml-3 transition-all'
                     }
                     style={{zIndex: idx + 1}}
                   >
                     <BavarianCard
                       card={card}
                       size="md"
-                      playable={canPlayThis || !isPlayingPhase}
-                      disabled={isDimmed}
+                      playable={canPlayThis}
+                      disabled={isLocked}
                       highlighted={hintCardId === card.id}
                       isTrumpCard={isCardTrump}
                       onClick={
-                        isPlayingPhase && isMyTurn
-                          ? () => handlePlayCard(card.id)
-                          : undefined
+                        canPlayThis ? () => handlePlayCard(card.id) : undefined
                       }
                     />
                   </motion.div>

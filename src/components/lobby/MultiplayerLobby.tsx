@@ -40,6 +40,7 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
     roomCode,
     isHost,
     connectionStatus,
+    connectionTransport,
     connectionError,
     peerCount,
     setPlayerName,
@@ -144,6 +145,7 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
     p2pRoom.leave();
     useGameStore.getState().setMultiplayerStatus({
       connectionStatus: 'idle',
+      connectionTransport: null,
       connectionError: null,
       roomCode: null,
       isHost: false,
@@ -325,10 +327,9 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
               </label>
 
               <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-stone-300">5-stelliger Raumcode</span>
+                <span className="text-xs font-medium text-stone-300">5-stelliger Raumcode oder Einladungslink</span>
                 <input
                   type="text"
-                  maxLength={5}
                   value={joinInput}
                   onChange={(e) => setJoinInput(normalizeRoomCode(e.target.value))}
                   placeholder="z. B. K7M4P"
@@ -352,7 +353,13 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-5">
               <div className="space-y-1">
                 <div className="text-xs text-stone-400">
-                  {isHost ? 'Du leitest diesen Tisch' : 'Verbunden mit Spieltisch'} · {peerCount} P2P-Kontakte
+                  {isHost
+                    ? `Du leitest diesen Tisch · ${peerCount} Direkt-P2P${connectionTransport === 'relay' ? ' · Relay aktiv' : ''}`
+                    : connectionStatus === 'connecting'
+                      ? `Verbinde mit Spieltisch ${roomCode}…`
+                      : connectionStatus === 'error'
+                        ? 'Verbindung unterbrochen'
+                        : `Verbunden mit Spieltisch · ${connectionTransport === 'relay' ? 'Verschlüsseltes Relay' : 'Direkt P2P'}`}
                 </div>
                 <div className="flex items-center gap-3">
                   <span className="font-mono-num text-3xl font-bold tracking-[0.2em] text-amber-300">
@@ -384,36 +391,52 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
               )}
             </div>
 
-            {/* 4 Seats */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {seats.map((seat) => (
-                <div
-                  key={seat.seat}
-                  className="flex items-center justify-between px-4 py-3 rounded-xl bg-black/30 border border-white/10"
-                >
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-white truncate">
-                      Platz {seat.seat + 1}: {seat.name}
-                    </div>
-                    <div className="text-xs text-stone-400">
-                      {seat.isBot
-                        ? 'Bot-Platzhalter'
-                        : seat.connected
-                          ? seat.seat === 0
-                            ? 'Gastgeber · Bereit'
-                            : 'Mensch · Verbunden'
-                          : 'Verbindung unterbrochen'}
+            {/* 4 Seats (shown only once Host or LobbySync confirmed real table state) */}
+            {isHost || connectionStatus === 'connected' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {seats.map((seat) => (
+                  <div
+                    key={seat.seat}
+                    className="flex items-center justify-between px-4 py-3 rounded-xl bg-black/30 border border-white/10"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-white truncate">
+                        Platz {seat.seat + 1}: {seat.name}
+                      </div>
+                      <div className="text-xs text-stone-400">
+                        {seat.isBot
+                          ? 'Bot-Platzhalter'
+                          : seat.connected
+                            ? seat.seat === 0
+                              ? 'Gastgeber · Bereit'
+                              : 'Mensch · Verbunden'
+                            : 'Verbindung unterbrochen'}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            ) : (
+              <div className="px-4 py-5 rounded-xl bg-black/30 border border-white/10 text-sm text-stone-200">
+                {connectionStatus === 'error'
+                  ? 'Raum konnte nicht geladen werden. Bitte prüfe den Raumcode oder tritt erneut bei.'
+                  : `Suche Gastgeber für Raum ${roomCode}…`}
+              </div>
+            )}
 
             {/* Start / Waiting Footer */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
-              {connectionStatus === 'connecting' ? (
+              {connectionStatus === 'error' ? (
+                <button
+                  type="button"
+                  onClick={handleLeaveLobby}
+                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-sm font-semibold text-white"
+                >
+                  Zurück zur Raumauswahl
+                </button>
+              ) : connectionStatus === 'connecting' ? (
                 <p className="text-sm text-amber-200">
-                  Suche Gastgeber für Raum {roomCode} über WebRTC…
+                  Verbindung wird aufgebaut (bei Firewall-Blockade automatischer Wechsel auf verschlüsseltes Relay)…
                 </p>
               ) : isHost ? (
                 <>

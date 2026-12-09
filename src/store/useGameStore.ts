@@ -24,6 +24,7 @@ import {
   formatBidShort,
   formatCardName,
   formatContractName,
+  getLegalCards,
   needsRedeal,
   nextSeat,
   suggestHumanBid,
@@ -61,13 +62,13 @@ const STORAGE_KEYS = {
 function getOrCreatePlayerId(): string {
   if (typeof window === 'undefined') return 'local-player';
   try {
-    const existing = window.localStorage.getItem(STORAGE_KEYS.PLAYER_ID);
+    const existing = window.sessionStorage.getItem(STORAGE_KEYS.PLAYER_ID);
     if (existing) return existing;
     const generated =
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
         : `sk-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
-    window.localStorage.setItem(STORAGE_KEYS.PLAYER_ID, generated);
+    window.sessionStorage.setItem(STORAGE_KEYS.PLAYER_ID, generated);
     return generated;
   } catch {
     return `sk-${Math.random().toString(36).slice(2, 10)}`;
@@ -177,6 +178,7 @@ export interface GameStoreState {
   roomCode: string | null;
   isHost: boolean;
   connectionStatus: 'idle' | 'connecting' | 'connected' | 'error';
+  connectionTransport: 'p2p' | 'relay' | null;
   connectionError: string | null;
   peerCount: number;
   mpActionHandler: ((action: GameAction) => void) | null;
@@ -219,9 +221,12 @@ export interface GameStoreState {
     roundHistory: RoundHistoryItem[];
     isHost: boolean;
     roomCode: string;
+    displayedTrick?: Trick | null;
+    redealBanner?: string | null;
   }) => void;
   setMultiplayerStatus: (status: {
     connectionStatus?: 'idle' | 'connecting' | 'connected' | 'error';
+    connectionTransport?: 'p2p' | 'relay' | null;
     connectionError?: string | null;
     peerCount?: number;
     roomCode?: string | null;
@@ -507,6 +512,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     roomCode: null,
     isHost: false,
     connectionStatus: 'idle',
+    connectionTransport: null,
     connectionError: null,
     peerCount: 0,
     mpActionHandler: null,
@@ -681,6 +687,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         hintReason: null,
         roomCode: null,
         connectionStatus: 'idle',
+        connectionTransport: null,
         connectionError: null,
       });
     },
@@ -696,12 +703,20 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       if (!s.gameState || s.displayedTrick) return;
       if (s.gameState.currentTurn !== s.mySeat) return;
 
-      // Save snapshot right before human action for Solo Undo
-      const snapshot = structuredClone(s.gameState);
-      set({soloSnapshots: [...s.soloSnapshots, snapshot]});
+      if (action.type === 'PLAY_CARD') {
+        const legal = getLegalCards(s.gameState, s.mySeat);
+        if (!legal.some((c) => c.id === action.cardId)) return;
+      }
 
-      const nextState = applyAction(s.gameState, action);
-      applySoloTransition(nextState, action, s.gameState);
+      try {
+        const nextState = applyAction(s.gameState, action);
+        // Save snapshot right before human action for Solo Undo
+        const snapshot = structuredClone(s.gameState);
+        set({soloSnapshots: [...s.soloSnapshots, snapshot]});
+        applySoloTransition(nextState, action, s.gameState);
+      } catch (err) {
+        console.warn('Ungültige Aktion abgewiesen:', err);
+      }
     },
 
     undoLastHumanMove: () => {
@@ -813,11 +828,21 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         mpLeaveHandler: handlers.onLeave ?? null,
       }),
 
-    applyMultiplayerView: ({view, seats, scores, roundHistory, isHost, roomCode}) => {
+    applyMultiplayerView: ({
+      view,
+      seats,
+      scores,
+      roundHistory,
+      isHost,
+      roomCode,
+      displayedTrick,
+      redealBanner,
+    }) => {
       const prev = get();
       if (
         prev.remoteView &&
-        view.completedTricks.length > prev.remoteView.completedTricks.length
+        view.completedTricks.length > prev.remoteView.completedTricks.length &&
+        !displayedTrick
       ) {
         soundFx.playTrickWin();
       }
@@ -825,7 +850,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         prev.remoteView &&
         prev.remoteView.phase !== 'finished' &&
         view.phase === 'finished' &&
-        view.result
+        view.result &&
+        !displayedTrick
       ) {
         soundFx.playRoundEnd(view.result.pointDeltas[view.mySeat] > 0);
       }
@@ -840,6 +866,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         roundHistory,
         isHost,
         roomCode,
+        displayedTrick: displayedTrick ?? null,
+        redealBanner: redealBanner ?? null,
         connectionStatus: 'connected',
         connectionError: null,
         hintCardId: null,
@@ -851,6 +879,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     setMultiplayerStatus: (status) =>
       set((s) => ({
         connectionStatus: status.connectionStatus ?? s.connectionStatus,
+        connectionTransport:
+          status.connectionTransport !== undefined
+            ? status.connectionTransport
+            : s.connectionTransport,
         connectionError:
           status.connectionError !== undefined ? status.connectionError : s.connectionError,
         peerCount: status.peerCount !== undefined ? status.peerCount : s.peerCount,
