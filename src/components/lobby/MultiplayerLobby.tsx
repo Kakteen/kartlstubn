@@ -3,8 +3,10 @@ import QRCode from 'qrcode';
 import {
   AlertTriangle,
   ArrowLeft,
+  Bot,
   Check,
   Copy,
+  Loader2,
   Play,
   QrCode,
   RefreshCw,
@@ -25,10 +27,14 @@ interface MultiplayerLobbyProps {
   onBack: () => void;
 }
 
-export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
-  initialRoomCode,
-  onBack,
-}) => {
+const SEAT_AVATAR_CLASSES = [
+  'bg-brass-600/25 text-brass-200 border-brass-400/40',
+  'bg-emerald-500/20 text-emerald-200 border-emerald-400/30',
+  'bg-sky-500/20 text-sky-200 border-sky-400/30',
+  'bg-rose-500/20 text-rose-200 border-rose-400/30',
+];
+
+export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({initialRoomCode, onBack}) => {
   const {
     playerId,
     playerName,
@@ -47,9 +53,7 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
     setTurnServers,
   } = useGameStore();
 
-  const [joinInput, setJoinInput] = useState(
-    initialRoomCode ? normalizeRoomCode(initialRoomCode) : '',
-  );
+  const [joinInput, setJoinInput] = useState(initialRoomCode ? normalizeRoomCode(initialRoomCode) : '');
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [showTurnConfig, setShowTurnConfig] = useState(false);
@@ -58,28 +62,33 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
   const [turnPassInput, setTurnPassInput] = useState(turnServers[0]?.credential ?? '');
 
   const savedHostCode = getSavedHostRoomCode(playerId);
+  const turnConfigured = turnServers.some((t) => t.urls.trim().length > 0);
 
-  // Sync QR code when in an active room
   useEffect(() => {
     if (!roomCode) {
       setQrDataUrl(null);
       return;
     }
     const url = buildInviteUrl(roomCode);
+    let cancelled = false;
     void QRCode.toDataURL(url, {
       width: 180,
       margin: 1,
       color: {dark: '#0f172a', light: '#fcf9f2'},
     })
-      .then((dataUrl) => setQrDataUrl(dataUrl))
-      .catch(() => setQrDataUrl(null));
+      .then((dataUrl) => {
+        if (!cancelled) setQrDataUrl(dataUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [roomCode]);
 
-  // If opened directly via #room=CODE and not yet in a room, prefill joinInput
   useEffect(() => {
-    if (initialRoomCode) {
-      setJoinInput(normalizeRoomCode(initialRoomCode));
-    }
+    if (initialRoomCode) setJoinInput(normalizeRoomCode(initialRoomCode));
   }, [initialRoomCode]);
 
   const handleCreateRoom = (resumeCode?: string) => {
@@ -93,24 +102,15 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
       turnServers,
       resumeIfSaved: Boolean(resumeCode),
     });
-    if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', `#room=${code}`);
-    }
+    if (typeof window !== 'undefined') window.history.replaceState(null, '', `#room=${code}`);
   };
 
   const handleJoinRoom = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = normalizeRoomCode(joinInput);
     if (cleaned.length !== 5) return;
-    p2pRoom.joinClientRoom({
-      roomCode: cleaned,
-      playerId,
-      playerName,
-      turnServers,
-    });
-    if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', `#room=${cleaned}`);
-    }
+    p2pRoom.joinClientRoom({roomCode: cleaned, playerId, playerName, turnServers});
+    if (typeof window !== 'undefined') window.history.replaceState(null, '', `#room=${cleaned}`);
   };
 
   const handleCopyLink = async () => {
@@ -120,6 +120,23 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
       await navigator.clipboard.writeText(url);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
+      return;
+    } catch {
+      // Fallback for browsers without async clipboard permission.
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (ok) {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1800);
+      }
     } catch {
       // ignore clipboard errors
     }
@@ -157,37 +174,50 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
     onBack();
   };
 
+  const statusLabel = connectionError
+    ? 'Verbindung gestört'
+    : connectionStatus === 'connecting'
+      ? 'Verbinde…'
+      : connectionTransport === 'relay'
+        ? 'Verschlüsseltes Relay'
+        : isHost
+          ? `${peerCount} Direkt-P2P`
+          : 'Direkt P2P';
+
   return (
     <div className="min-h-dvh wirtshaus-felt flex flex-col text-stone-100">
-      <header className="pt-safe px-4 sm:px-8 h-16 flex items-center justify-between gap-4 border-b border-white/10 bg-black/25 backdrop-blur-md">
+      <header className="pt-safe px-3 sm:px-6 min-h-14 py-2 flex items-center justify-between gap-2 sm:gap-4 border-b border-white/10 bg-black/30 backdrop-blur-md">
         <button
           type="button"
           onClick={handleLeaveLobby}
-          className="flex items-center gap-2 min-h-[44px] px-3 rounded-xl text-sm font-medium text-stone-200 hover:bg-white/10 transition-colors whitespace-nowrap"
+          aria-label="Zurück"
+          className="icon-btn !px-2.5 text-sm font-medium whitespace-nowrap"
         >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Zurück</span>
+          <ArrowLeft className="w-4 h-4 sm:mr-1.5" />
+          <span className="hidden sm:inline" aria-hidden="true">Zurück</span>
         </button>
 
-        <span className="font-display text-lg font-bold text-amber-200 whitespace-nowrap">
+        <span className="font-display text-base sm:text-lg font-bold text-brass-200 whitespace-nowrap truncate">
           Mehrspieler-Stube
         </span>
 
         <button
           type="button"
           onClick={() => setShowTurnConfig((v) => !v)}
-          className="flex items-center gap-1.5 min-h-[44px] px-3 rounded-xl text-xs font-medium text-stone-300 hover:bg-white/10 whitespace-nowrap"
+          aria-expanded={showTurnConfig}
+          className={`icon-btn !px-2.5 text-xs font-medium whitespace-nowrap ${turnConfigured ? '!text-brass-300' : ''}`}
         >
-          <Server className="w-4 h-4" />
+          <Server className="w-4 h-4 sm:mr-1.5" />
           <span className="hidden sm:inline">TURN-Server</span>
+          {turnConfigured && <span className="ml-1.5 w-1.5 h-1.5 rounded-full bg-brass-400" aria-label="konfiguriert" />}
         </button>
       </header>
 
-      <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-8 py-6 sm:py-10 space-y-6">
+      <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-8 py-6 sm:py-10 space-y-6 pb-safe">
         {connectionError && (
           <div
             role="alert"
-            className="p-4 rounded-xl bg-rose-950/80 border border-rose-400/40 flex items-start gap-3 text-sm text-rose-100"
+            className="p-4 rounded-2xl bg-rose-950/80 border border-rose-400/40 flex items-start gap-3 text-sm text-rose-100"
           >
             <AlertTriangle className="w-5 h-5 text-rose-300 shrink-0 mt-0.5" />
             <div className="space-y-1">
@@ -197,17 +227,11 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
           </div>
         )}
 
-        {/* TURN Configuration Drawer */}
         {showTurnConfig && (
-          <form
-            onSubmit={handleSaveTurn}
-            className="oak-panel rounded-2xl p-5 space-y-4 shadow-xl"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-base font-bold text-white">
-                TURN-Server konfigurieren (optional für strenge Firewalls)
-              </h2>
-            </div>
+          <form onSubmit={handleSaveTurn} className="oak-panel rounded-3xl p-5 space-y-4">
+            <h2 className="font-display text-base font-bold text-white">
+              TURN-Server konfigurieren (optional für strenge Firewalls)
+            </h2>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="space-y-1">
                 <span className="text-xs text-stone-300">TURN-URL</span>
@@ -216,7 +240,7 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                   value={turnUrlInput}
                   onChange={(e) => setTurnUrlInput(e.target.value)}
                   placeholder="turn:relay.example.com:3478"
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-black/35 border border-white/15 text-sm text-white"
+                  className="field-input"
                 />
               </label>
               <label className="space-y-1">
@@ -225,7 +249,7 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                   type="text"
                   value={turnUserInput}
                   onChange={(e) => setTurnUserInput(e.target.value)}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-black/35 border border-white/15 text-sm text-white"
+                  className="field-input"
                 />
               </label>
               <label className="space-y-1">
@@ -234,22 +258,23 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                   type="password"
                   value={turnPassInput}
                   onChange={(e) => setTurnPassInput(e.target.value)}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-black/35 border border-white/15 text-sm text-white"
+                  className="field-input"
                 />
               </label>
             </div>
+            <p className="text-[11px] text-stone-400">
+              Leer lassen für die eingebauten STUN-Server. Der TURN-Server wird lokal in diesem Browser
+              gespeichert und nur für die WebRTC-Verbindung genutzt.
+            </p>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowTurnConfig(false)}
-                className="px-4 py-2 min-h-[40px] rounded-xl bg-white/10 text-xs font-medium text-stone-200"
+                className="btn-ghost !min-h-[40px] text-xs"
               >
                 Abbrechen
               </button>
-              <button
-                type="submit"
-                className="px-4 py-2 min-h-[40px] rounded-xl bg-amber-600 text-xs font-semibold text-white"
-              >
+              <button type="submit" className="btn-primary !min-h-[40px] text-xs">
                 Speichern
               </button>
             </div>
@@ -257,15 +282,14 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
         )}
 
         {!roomCode ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Create Lobby */}
-            <section className="oak-panel rounded-2xl p-6 space-y-5 shadow-xl">
-              <div className="space-y-1">
-                <h1 className="font-display text-xl font-bold text-white">
-                  Neuen Tisch eröffnen
-                </h1>
-                <p className="text-xs sm:text-sm text-stone-300">
-                  Du bist Spielleiter (Host), teilst den 5-stelligen Code und freie Plätze übernehmen Bots.
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
+            <section className="oak-panel rounded-3xl p-6 space-y-5">
+              <div className="space-y-1.5">
+                <span className="chip !text-brass-200 !border-brass-400/30">Gastgeber</span>
+                <h1 className="font-display text-xl font-bold text-white">Neuen Tisch eröffnen</h1>
+                <p className="text-xs sm:text-sm text-stone-300 leading-relaxed">
+                  Du bist Spielleiter (Host), teilst den 5-stelligen Code und freie Plätze übernehmen
+                  Bots. Regeln &amp; Tarif kommen aus deinen Tisch-Einstellungen auf der Startseite.
                 </p>
               </div>
 
@@ -276,16 +300,12 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                   maxLength={18}
                   value={playerName}
                   onChange={(e) => setPlayerName(e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-black/35 border border-white/15 text-sm text-white"
+                  className="field-input"
                 />
               </label>
 
-              <button
-                type="button"
-                onClick={() => handleCreateRoom()}
-                className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-sm font-semibold text-white flex items-center justify-center gap-2 shadow-lg transition-colors"
-              >
-                <Users className="w-4 h-4" />
+              <button type="button" onClick={() => handleCreateRoom()} className="btn-primary w-full !min-h-[52px]">
+                <Users className="w-4 h-4 shrink-0" />
                 <span>Tisch erstellen</span>
               </button>
 
@@ -293,25 +313,21 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                 <button
                   type="button"
                   onClick={() => handleCreateRoom(savedHostCode)}
-                  className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-800/70 hover:bg-emerald-700 border border-emerald-400/25 text-xs font-semibold text-emerald-100 flex items-center justify-center gap-2"
+                  className="btn-emerald w-full !min-h-[44px] text-xs"
                 >
-                  <RefreshCw className="w-4 h-4" />
+                  <RefreshCw className="w-4 h-4 shrink-0" />
                   <span>Laufende Runde fortsetzen ({savedHostCode})</span>
                 </button>
               )}
             </section>
 
-            {/* Join Lobby */}
-            <form
-              onSubmit={handleJoinRoom}
-              className="oak-panel rounded-2xl p-6 space-y-5 shadow-xl"
-            >
-              <div className="space-y-1">
-                <h2 className="font-display text-xl font-bold text-white">
-                  Tisch beitreten
-                </h2>
-                <p className="text-xs sm:text-sm text-stone-300">
-                  Gib den 5-stelligen Raumcode ein oder öffne den Einladungslink.
+            <form onSubmit={handleJoinRoom} className="oak-panel rounded-3xl p-6 space-y-5">
+              <div className="space-y-1.5">
+                <span className="chip !text-emerald-200 !border-emerald-400/30">Gast</span>
+                <h2 className="font-display text-xl font-bold text-white">Tisch beitreten</h2>
+                <p className="text-xs sm:text-sm text-stone-300 leading-relaxed">
+                  Gib den 5-stelligen Raumcode ein oder öffne den Einladungslink. Auch ein kompletter
+                  Link mit &quot;#room=CODE&quot; wird erkannt.
                 </p>
               </div>
 
@@ -322,88 +338,99 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                   maxLength={18}
                   value={playerName}
                   onChange={(e) => setPlayerName(e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-black/35 border border-white/15 text-sm text-white"
+                  className="field-input"
                 />
               </label>
 
               <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-stone-300">5-stelliger Raumcode oder Einladungslink</span>
+                <span className="text-xs font-medium text-stone-300">
+                  5-stelliger Raumcode oder Einladungslink
+                </span>
                 <input
                   type="text"
                   value={joinInput}
                   onChange={(e) => setJoinInput(normalizeRoomCode(e.target.value))}
                   placeholder="z. B. K7M4P"
-                  className="w-full min-h-[48px] px-3.5 rounded-xl bg-black/35 border border-white/15 text-lg font-mono-num tracking-[0.25em] uppercase text-center text-amber-200 placeholder:text-stone-500 placeholder:tracking-normal"
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className="field-input !min-h-[52px] !text-lg font-mono-num tracking-[0.25em] uppercase text-center !text-brass-200 placeholder:text-stone-500 placeholder:tracking-normal"
                 />
+                <span className="block text-[11px] text-stone-500 font-mono-num">
+                  {joinInput.length}/5 Zeichen
+                </span>
               </label>
 
               <button
                 type="submit"
                 disabled={joinInput.length !== 5}
-                className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 disabled:opacity-45 text-sm font-semibold text-white flex items-center justify-center gap-2 transition-colors"
+                className="btn-emerald w-full !min-h-[52px]"
               >
-                <UserPlus className="w-4 h-4" />
+                <UserPlus className="w-4 h-4 shrink-0" />
                 <span>Raum beitreten</span>
               </button>
             </form>
           </div>
         ) : (
-          /* Active Room Waiting Lobby */
-          <div className="oak-panel rounded-2xl p-5 sm:p-7 space-y-6 shadow-2xl">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-5">
-              <div className="space-y-1">
-                <div className="text-xs text-stone-400">
-                  {isHost
-                    ? `Du leitest diesen Tisch · ${peerCount} Direkt-P2P${connectionTransport === 'relay' ? ' · Relay aktiv' : ''}`
-                    : connectionStatus === 'connecting'
-                      ? `Verbinde mit Spieltisch ${roomCode}…`
-                      : connectionStatus === 'error'
-                        ? 'Verbindung unterbrochen'
-                        : `Verbunden mit Spieltisch · ${connectionTransport === 'relay' ? 'Verschlüsseltes Relay' : 'Direkt P2P'}`}
+          <div className="oak-panel rounded-3xl p-5 sm:p-7 space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-white/10 pb-5">
+              <div className="space-y-2.5 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="chip !text-brass-200 !border-brass-400/30">
+                    <span className={`w-1.5 h-1.5 rounded-full ${connectionStatus === 'error' ? 'bg-rose-400' : connectionStatus === 'connecting' ? 'bg-brass-400 animate-pulse' : 'bg-emerald-400'}`} />
+                    {statusLabel}
+                  </span>
+                  <span className="text-xs text-stone-400">
+                    {isHost ? 'Du leitest diesen Tisch' : 'Verbunden mit dem Gastgeber'}
+                  </span>
                 </div>
-                <div className="flex items-center gap-3">
-                  <span className="font-mono-num text-3xl font-bold tracking-[0.2em] text-amber-300">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <span className="font-mono-num text-4xl font-bold tracking-[0.2em] text-brass-300">
                     {roomCode}
                   </span>
                   <button
                     type="button"
                     onClick={() => void handleCopyLink()}
-                    className="min-h-[40px] px-3 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap"
+                    className="btn-ghost !min-h-[40px] text-xs"
                   >
-                    {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                    {copied ? <Check className="w-4 h-4 text-emerald-300" /> : <Copy className="w-4 h-4" />}
                     <span>{copied ? 'Link kopiert' : 'Einladungslink'}</span>
                   </button>
                 </div>
+                <p className="text-xs text-stone-400">
+                  Teile den Code oder den Link — bis zu 3 Freunde können mitspielen, der Rest sind Bots.
+                </p>
               </div>
 
               {qrDataUrl && (
-                <div className="flex items-center gap-3 bg-[#FCF9F2] p-2 rounded-xl self-start sm:self-auto">
-                  <img
-                    src={qrDataUrl}
-                    alt={`QR-Code für Raum ${roomCode}`}
-                    className="w-20 h-20 rounded"
-                  />
-                  <div className="pr-2 text-stone-800 text-xs max-w-[110px]">
-                    <QrCode className="w-4 h-4 mb-1 text-amber-700" />
+                <div className="flex items-center gap-3 bg-parchment p-2.5 rounded-2xl self-start shrink-0">
+                  <img src={qrDataUrl} alt={`QR-Code für Raum ${roomCode}`} className="w-20 h-20 rounded-lg" />
+                  <div className="pr-2 text-stone-800 text-xs max-w-[110px] leading-snug">
+                    <QrCode className="w-4 h-4 mb-1 text-brass-700" />
                     Mit Handy scannen zum Mitspielen
                   </div>
                 </div>
               )}
             </div>
 
-            {/* 4 Seats (shown only once Host or LobbySync confirmed real table state) */}
             {isHost || connectionStatus === 'connected' ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {seats.map((seat) => (
                   <div
                     key={seat.seat}
-                    className="flex items-center justify-between px-4 py-3 rounded-xl bg-black/30 border border-white/10"
+                    className="flex items-center gap-3 px-4 py-3 rounded-2xl bg-black/30 border border-white/10 min-w-0"
                   >
+                    <span
+                      aria-hidden="true"
+                      className={`flex items-center justify-center w-10 h-10 rounded-full border font-display font-bold shrink-0 ${SEAT_AVATAR_CLASSES[seat.seat] ?? SEAT_AVATAR_CLASSES[0]}`}
+                    >
+                      {seat.isBot ? <Bot className="w-5 h-5" /> : (seat.name.trim().charAt(0).toUpperCase() || '?')}
+                    </span>
                     <div className="min-w-0">
                       <div className="text-sm font-semibold text-white truncate">
                         Platz {seat.seat + 1}: {seat.name}
                       </div>
-                      <div className="text-xs text-stone-400">
+                      <div className="text-xs text-stone-400 truncate">
                         {seat.isBot
                           ? 'Bot-Platzhalter'
                           : seat.connected
@@ -417,26 +444,26 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                 ))}
               </div>
             ) : (
-              <div className="px-4 py-5 rounded-xl bg-black/30 border border-white/10 text-sm text-stone-200">
-                {connectionStatus === 'error'
-                  ? 'Raum konnte nicht geladen werden. Bitte prüfe den Raumcode oder tritt erneut bei.'
-                  : `Suche Gastgeber für Raum ${roomCode}…`}
+              <div className="px-4 py-5 rounded-2xl bg-black/30 border border-white/10 text-sm text-stone-200 flex items-center gap-3">
+                {connectionStatus === 'connecting' && <Loader2 className="w-5 h-5 animate-spin text-brass-300 shrink-0" />}
+                <span>
+                  {connectionStatus === 'error'
+                    ? 'Raum konnte nicht geladen werden. Bitte prüfe den Raumcode oder tritt erneut bei.'
+                    : `Suche Gastgeber für Raum ${roomCode}…`}
+                </span>
               </div>
             )}
 
-            {/* Start / Waiting Footer */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-1">
               {connectionStatus === 'error' ? (
-                <button
-                  type="button"
-                  onClick={handleLeaveLobby}
-                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-sm font-semibold text-white"
-                >
+                <button type="button" onClick={handleLeaveLobby} className="btn-ghost w-full sm:w-auto">
                   Zurück zur Raumauswahl
                 </button>
               ) : connectionStatus === 'connecting' ? (
-                <p className="text-sm text-amber-200">
-                  Verbindung wird aufgebaut (bei Firewall-Blockade automatischer Wechsel auf verschlüsseltes Relay)…
+                <p className="text-sm text-brass-200 inline-flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  Verbindung wird aufgebaut (bei Firewall-Blockade automatischer Wechsel auf
+                  verschlüsseltes Relay)…
                 </p>
               ) : isHost ? (
                 <>
@@ -446,14 +473,15 @@ export const MultiplayerLobby: React.FC<MultiplayerLobbyProps> = ({
                   <button
                     type="button"
                     onClick={() => p2pRoom.startGame()}
-                    className="w-full sm:w-auto min-h-[48px] px-6 py-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-sm font-semibold text-white flex items-center justify-center gap-2 shadow-lg whitespace-nowrap"
+                    className="btn-primary w-full sm:w-auto !min-h-[52px] whitespace-nowrap"
                   >
-                    <Play className="w-4 h-4 fill-current" />
+                    <Play className="w-4 h-4 fill-current shrink-0" />
                     <span>Spiel jetzt starten</span>
                   </button>
                 </>
               ) : (
-                <p className="text-sm text-stone-200">
+                <p className="text-sm text-stone-200 inline-flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-brass-300 shrink-0" />
                   Warte darauf, dass der Gastgeber die erste Runde startet…
                 </p>
               )}

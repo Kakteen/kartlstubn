@@ -206,61 +206,60 @@ export function chooseBotBid(view: PlayerView, difficulty: BotDifficulty): BidOp
   if (sie) return sie;
 
   const hand = view.myHand;
+
+  // Thresholds calibrated against bot-vs-bot win rates (score bands):
+  // Farbsolo reaches ~50% at score 140, Sauspiel at ~100, Wenz only with
+  // almost all Unter. Bidding below these loses money in the long run.
+  const soloThreshold = difficulty === 'schwer' ? 138 : difficulty === 'mittel' ? 146 : 154;
+  const soloToutThreshold = difficulty === 'schwer' ? 168 : difficulty === 'mittel' ? 176 : 186;
+  const wenzThreshold = difficulty === 'schwer' ? 106 : difficulty === 'mittel' ? 114 : 124;
+  const wenzToutThreshold = difficulty === 'schwer' ? 128 : 136;
+  const geierThreshold = difficulty === 'schwer' ? 104 : difficulty === 'mittel' ? 112 : 122;
+  const geierToutThreshold = difficulty === 'schwer' ? 126 : 134;
+  const sauspielThreshold = difficulty === 'schwer' ? 96 : difficulty === 'mittel' ? 104 : 112;
+
+  const passes = (bid: BidOption): boolean => {
+    switch (bid.type) {
+      case 'farbsolo':
+        return (
+          scoreFarbsoloHand(hand, bid.suit) >= (bid.tout ? soloToutThreshold : soloThreshold)
+        );
+      case 'wenz':
+        return scoreWenzHand(hand) >= (bid.tout ? wenzToutThreshold : wenzThreshold);
+      case 'geier':
+        return scoreGeierHand(hand) >= (bid.tout ? geierToutThreshold : geierThreshold);
+      case 'sauspiel':
+        return scoreSauspielHand(hand, bid.calledSuit) >= sauspielThreshold;
+      default:
+        return false;
+    }
+  };
+
+  // Highest legal bid class that passes its own threshold wins. This mirrors
+  // the bidding hierarchy: a bot that can safely play Solo should not settle
+  // for a Sauspiel, and a bot without a Solo hand must not drift into one
+  // just because several weak hands are compared by raw margin.
   let bestBid: BidOption = {type: 'pass'};
-  let bestMargin = 0;
-
-  const soloThreshold = difficulty === 'schwer' ? 112 : difficulty === 'mittel' ? 105 : 100;
-  const toutThreshold = 148;
-  const wenzThreshold = difficulty === 'schwer' ? 92 : 86;
-  const geierThreshold = difficulty === 'schwer' ? 92 : 86;
-  const sauspielThreshold = difficulty === 'schwer' ? 76 : difficulty === 'mittel' ? 72 : 68;
-
+  let bestRank = -1;
   for (const bid of legal) {
-    if (bid.type === 'pass') continue;
-
-    if (bid.type === 'farbsolo') {
-      const s = scoreFarbsoloHand(hand, bid.suit);
-      const threshold = bid.tout ? toutThreshold : soloThreshold;
-      const margin = s - threshold + (bid.tout ? 15 : 8);
-      if (s >= threshold && margin > bestMargin) {
-        bestMargin = margin;
-        bestBid = bid;
-      }
-    } else if (bid.type === 'wenz') {
-      const s = scoreWenzHand(hand);
-      const threshold = bid.tout ? 132 : wenzThreshold;
-      const margin = s - threshold + 6;
-      if (s >= threshold && margin > bestMargin) {
-        bestMargin = margin;
-        bestBid = bid;
-      }
-    } else if (bid.type === 'geier') {
-      const s = scoreGeierHand(hand);
-      const threshold = bid.tout ? 132 : geierThreshold;
-      const margin = s - threshold + 4;
-      if (s >= threshold && margin > bestMargin) {
-        bestMargin = margin;
-        bestBid = bid;
-      }
-    } else if (bid.type === 'sauspiel') {
-      const s = scoreSauspielHand(hand, bid.calledSuit);
-      const margin = s - sauspielThreshold;
-      if (s >= sauspielThreshold && margin > bestMargin) {
-        bestMargin = margin;
-        bestBid = bid;
-      }
+    if (bid.type === 'pass' || !passes(bid)) continue;
+    const rank = getBidClassRank(bid);
+    if (rank > bestRank) {
+      bestRank = rank;
+      bestBid = bid;
     }
   }
 
-  // Prefer higher class when both pass threshold cleanly
   if (bestBid.type === 'pass' && difficulty === 'leicht') {
-    // Easy bots occasionally play a looser Sauspiel
-    const sauspiels = legal.filter((b): b is Extract<BidOption, {type: 'sauspiel'}> => b.type === 'sauspiel');
+    // Easy bots occasionally play a looser Sauspiel (still near break-even).
+    const sauspiels = legal.filter(
+      (b): b is Extract<BidOption, {type: 'sauspiel'}> => b.type === 'sauspiel',
+    );
     if (sauspiels.length > 0) {
-      const top = sauspiels.sort(
+      const top = [...sauspiels].sort(
         (a, b) => scoreSauspielHand(hand, b.calledSuit) - scoreSauspielHand(hand, a.calledSuit),
       )[0];
-      if (scoreSauspielHand(hand, top.calledSuit) >= 64) {
+      if (scoreSauspielHand(hand, top.calledSuit) >= 92) {
         return top;
       }
     }
@@ -288,12 +287,15 @@ export function chooseBotRe(view: PlayerView, difficulty: BotDifficulty): boolea
   if (!view.canRe || !view.contract) return false;
   const hand = view.myHand;
   if (view.contract.type === 'farbsolo') {
-    return scoreFarbsoloHand(hand, view.contract.suit) >= (difficulty === 'schwer' ? 128 : 120);
+    return scoreFarbsoloHand(hand, view.contract.suit) >= (difficulty === 'schwer' ? 152 : 142);
   }
   if (view.contract.type === 'wenz') {
-    return scoreWenzHand(hand) >= 106;
+    return scoreWenzHand(hand) >= 118;
   }
-  return scoreSauspielHand(hand, view.contract.type === 'sauspiel' ? view.contract.calledSuit : 'eichel') >= 95;
+  if (view.contract.type === 'geier') {
+    return scoreGeierHand(hand) >= 116;
+  }
+  return scoreSauspielHand(hand, view.contract.type === 'sauspiel' ? view.contract.calledSuit : 'eichel') >= 116;
 }
 
 export function chooseBotCard(view: PlayerView, difficulty: BotDifficulty): Card {

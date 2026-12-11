@@ -750,3 +750,127 @@ describe('Datenschutz (PlayerView) & Bot-Simulation', () => {
     expect(getLegalCards(soloState, 0).map((x) => x.id)).toEqual(['herz-sau']);
   });
 });
+
+describe('Bot-Ansagebalance & Ramsch-Abrechnung (Regression)', () => {
+  function bidViewForHand(hand: Card[]) {
+    const base = createRoundState({
+      dealer: 0,
+      rules: {...DEFAULT_RULES, klopfen: false, kontraRe: false},
+    });
+    const rest = createDeck().filter((card) => !hand.some((h) => h.id === card.id));
+    const state: GameState = {
+      ...base,
+      phase: 'bidding',
+      currentTurn: 1,
+      hands: [rest.slice(0, 8), hand, rest.slice(8, 16), rest.slice(16, 24)],
+      bids: [null, null, null, null],
+      passedBidding: [false, false, false, false],
+      highestBid: null,
+      highestBidder: null,
+    };
+    return toPlayerView(state, 1);
+  }
+
+  it('meldet kein Farbsolo mit nur mittlerem Blatt (Score ~134 < Schwelle)', () => {
+    const medium: Card[] = [
+      c('eichel', 'sau'),
+      c('eichel', '10'),
+      c('eichel', 'koenig'),
+      c('eichel', 'ober'),
+      c('gras', 'unter'),
+      c('schellen', 'sau'),
+      c('gras', 'sau'),
+      c('herz', '9'),
+    ];
+    const bid = chooseBotBid(bidViewForHand(medium), 'schwer');
+    expect(bid.type).not.toBe('farbsolo');
+  });
+
+  it('meldet Farbsolo mit sehr starkem Blatt (7 Trümpfe)', () => {
+    const strong: Card[] = [
+      c('eichel', 'sau'),
+      c('eichel', '10'),
+      c('eichel', 'koenig'),
+      c('eichel', '9'),
+      c('eichel', 'ober'),
+      c('gras', 'ober'),
+      c('schellen', 'unter'),
+      c('gras', 'sau'),
+    ];
+    const bid = chooseBotBid(bidViewForHand(strong), 'schwer');
+    expect(bid.type).toBe('farbsolo');
+    if (bid.type === 'farbsolo') expect(bid.suit).toBe('eichel');
+  });
+
+  it('spricht in simulierten Runden nicht fast immer Farbsolo an', () => {
+    const counts: Record<string, number> = {};
+    let finished = 0;
+    for (let r = 0; r < 120; r++) {
+      let seed = (r + 1) * 7919;
+      const rng = () => {
+        seed = (seed * 16807) % 2147483647;
+        return (seed - 1) / 2147483646;
+      };
+      let state = createRoundState({
+        roundNumber: r + 1,
+        dealer: (r % 4) as SeatIndex,
+        rules: {...DEFAULT_RULES},
+        rng,
+      });
+      let guard = 0;
+      while (state.phase !== 'finished' && guard++ < 100) {
+        const seat = state.currentTurn;
+        const view = toPlayerView(state, seat);
+        if (state.phase === 'knocking') {
+          state = applyAction(state, {type: 'KNOCK', seat, knock: chooseBotKnock(view, 'schwer')});
+        } else if (state.phase === 'bidding') {
+          state = applyAction(state, {type: 'BID', seat, bid: chooseBotBid(view, 'schwer')});
+        } else if (state.phase === 'kontra') {
+          state = view.canKontra
+            ? applyAction(state, {type: 'KONTRA', seat, call: chooseBotKontra(view, 'schwer')})
+            : applyAction(state, {type: 'RE', seat, call: chooseBotRe(view, 'schwer')});
+        } else {
+          const card = chooseBotCard(view, 'schwer');
+          state = applyAction(state, {type: 'PLAY_CARD', seat, cardId: card.id});
+        }
+      }
+      if (state.result) {
+        finished++;
+        const key = state.result.contract.type;
+        counts[key] = (counts[key] ?? 0) + 1;
+      }
+    }
+    expect(finished).toBeGreaterThan(100);
+    const soloShare = (((counts['farbsolo'] ?? 0) + (counts['wenz'] ?? 0) + (counts['geier'] ?? 0))) / finished;
+    expect(soloShare).toBeLessThan(0.6);
+    expect(counts['sauspiel'] ?? 0).toBeGreaterThan(finished * 0.3);
+  });
+
+  it('weist Ramsch-Durchmarsch mit Klopfen korrekt in der Aufschlüsselung aus', () => {
+    const res = calculateRoundResult({
+      contract: {type: 'ramsch'},
+      declarerSeat: null,
+      partnerSeat: null,
+      initialHands: [
+        [c('eichel', '7')],
+        [c('eichel', '8')],
+        [c('eichel', '9')],
+        [c('eichel', '10')],
+      ],
+      completedTricks: Array.from({length: 8}, () => ({
+        leader: 1 as SeatIndex,
+        plays: [],
+        winner: 1 as SeatIndex,
+        points: 15,
+      })),
+      knockCount: 1,
+      kontraCalled: false,
+      reCalled: false,
+      tariff: DEFAULT_TARIFF,
+    });
+    expect(res.durchmarschSeat).toBe(1);
+    expect(res.perOpponentValue).toBe(100);
+    expect(res.pointDeltas).toEqual([-100, 300, -100, -100]);
+    expect(res.breakdown.reduce((sum, item) => sum + item.amount, 0)).toBe(res.perOpponentValue);
+  });
+});

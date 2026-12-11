@@ -37,43 +37,17 @@ const DEFAULT_STUN_SERVERS = [
   'stun:stun.cloudflare.com:3478',
 ];
 
-const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
 function createMsgId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-export function generateRoomCode(): string {
-  let code = '';
-  for (let i = 0; i < 5; i++) {
-    code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
-  }
-  return code;
-}
-
-export function normalizeRoomCode(input: string): string {
-  const hashMatch = input.match(/room=([A-Za-z0-9]{5})/i);
-  if (hashMatch) {
-    return hashMatch[1].toUpperCase();
-  }
-  return input
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '')
-    .slice(0, 5);
-}
-
-export function buildInviteUrl(roomCode: string): string {
-  if (typeof window === 'undefined') return `#room=${roomCode}`;
-  const base = `${window.location.origin}${window.location.pathname}${window.location.search}`;
-  return `${base}#room=${roomCode}`;
-}
-
-export function parseRoomCodeFromHash(): string | null {
-  if (typeof window === 'undefined') return null;
-  const hash = window.location.hash;
-  const match = hash.match(/room=([A-Za-z0-9]{5})/i);
-  return match ? match[1].toUpperCase() : null;
-}
+export {
+  buildInviteUrl,
+  generateRoomCode,
+  normalizeRoomCode,
+  parseRoomCodeFromHash,
+} from './roomCode.ts';
+import {generateRoomCode, normalizeRoomCode} from './roomCode.ts';
 
 function getConfiguredStunUrls(): string[] | undefined {
   if (typeof window === 'undefined') return undefined;
@@ -208,6 +182,14 @@ export function getSavedHostRoomCode(playerId: string): string | null {
     // ignore
   }
   return null;
+}
+
+function parseJsonMessage<T>(raw: string): T | null {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
 }
 
 function mapRoomError(code: string, turnConfigured: boolean): string {
@@ -393,7 +375,13 @@ class P2PRoomController {
     });
 
     if (this.lobbyPhase === 'playing' && this.gameState) {
+      // Host may have stopped after the final trick but before recording:
+      // apply the finished round's scores/history exactly once, then sync.
+      if (this.gameState.phase === 'finished' && this.gameState.result) {
+        this.recordRoundResult(this.gameState.result, this.gameState.roundNumber);
+      }
       this.syncAllStates();
+      this.saveHostSnapshot();
       this.scheduleHostBotIfNeeded();
     }
 
@@ -642,35 +630,35 @@ class P2PRoomController {
     });
 
     helloAction.onMessage((raw, {peerId}) => {
-      const payload = JSON.parse(raw) as HelloPayload;
-      this.handleHelloMessage(payload, peerId);
+      const payload = parseJsonMessage<HelloPayload>(raw);
+      if (payload) this.handleHelloMessage(payload, peerId);
     });
 
     lobbyAction.onMessage((raw) => {
-      const payload = JSON.parse(raw) as LobbySyncPayload;
-      this.handleLobbyMessage(payload, 'p2p');
+      const payload = parseJsonMessage<LobbySyncPayload>(raw);
+      if (payload) this.handleLobbyMessage(payload, 'p2p');
     });
 
     stateAction.onMessage((raw) => {
-      const payload = JSON.parse(raw) as PrivateStatePayload;
-      this.handleStateMessage(payload, 'p2p');
+      const payload = parseJsonMessage<PrivateStatePayload>(raw);
+      if (payload) this.handleStateMessage(payload, 'p2p');
     });
 
     moveAction.onMessage((raw, {peerId}) => {
       if (!this.isHost) return;
-      const payload = JSON.parse(raw) as ActionPayload;
-      if (!this.markMsgSeen(payload.msgId)) return;
+      const payload = parseJsonMessage<ActionPayload>(raw);
+      if (!payload || !this.markMsgSeen(payload.msgId)) return;
       this.handleHostReceivedAction(payload, peerId);
     });
 
     errorAction.onMessage((raw) => {
-      const payload = JSON.parse(raw) as ErrorPayload;
-      this.handleErrorMessage(payload);
+      const payload = parseJsonMessage<ErrorPayload>(raw);
+      if (payload) this.handleErrorMessage(payload);
     });
 
     quickAction.onMessage((raw) => {
-      const payload = JSON.parse(raw) as QuickMessagePayload;
-      this.handleQuickMessage(payload);
+      const payload = parseJsonMessage<QuickMessagePayload>(raw);
+      if (payload) this.handleQuickMessage(payload);
     });
 
     // If client hasn't received LobbySync via WebRTC within 2.2s, proactively try encrypted relay
@@ -1028,6 +1016,8 @@ class P2PRoomController {
   }
 
   private recordRoundResult(result: RoundResult, roundNumber: number): void {
+    // Idempotent: a resumed host snapshot may already contain this round.
+    if (this.roundHistory.some((h) => h.roundNumber === roundNumber)) return;
     this.scores = [
       this.scores[0] + result.pointDeltas[0],
       this.scores[1] + result.pointDeltas[1],

@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {AnimatePresence, motion} from 'motion/react';
 import {
   ArrowLeft,
@@ -10,8 +10,10 @@ import {
   Lightbulb,
   MessageSquare,
   RotateCcw,
+  Trophy,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {
   BidOption,
@@ -20,6 +22,7 @@ import {
   SeatIndex,
   formatBidShort,
   formatContractName,
+  getBidClassRank,
   isTrump,
   toPlayerView,
 } from '../../engine/index.ts';
@@ -29,6 +32,20 @@ import {RulesModal} from '../help/RulesModal.tsx';
 import {HistoryModal, LastTrickModal, RoundResultModal} from './GameModals.tsx';
 
 const QUICK_PHRASES = ['Gut gespielt!', 'Weiter geht’s!', 'Sauber!', 'Oha!'];
+
+const AVATAR_CLASSES = [
+  'bg-brass-600/25 text-brass-200 border-brass-400/40',
+  'bg-emerald-500/20 text-emerald-200 border-emerald-400/30',
+  'bg-sky-500/20 text-sky-200 border-sky-400/30',
+  'bg-rose-500/20 text-rose-200 border-rose-400/30',
+];
+
+function bidValueLabel(bid: BidOption, tariff: {sauspielBase: number; soloBase: number}): string {
+  if (bid.type === 'pass') return '';
+  if (bid.type === 'sauspiel') return `${tariff.sauspielBase} Pkt`;
+  if (bid.type === 'sie') return `${tariff.soloBase * 4} Pkt`;
+  return bid.tout ? `${tariff.soloBase * 2} Pkt` : `${tariff.soloBase} Pkt`;
+}
 
 export const GameTable: React.FC = () => {
   const {
@@ -57,6 +74,7 @@ export const GameTable: React.FC = () => {
     dispatchHumanAction,
     undoLastHumanMove,
     requestHint,
+    clearHint,
     startNextSoloRound,
     leaveTable,
     sendQuickMessage,
@@ -70,22 +88,49 @@ export const GameTable: React.FC = () => {
   const [bidTab, setBidTab] = useState<'main' | 'solo'>('main');
 
   const view = useMemo(() => {
-    if (mode === 'solo' && gameState) {
-      return toPlayerView(gameState, mySeat);
-    }
+    if (mode === 'solo' && gameState) return toPlayerView(gameState, mySeat);
     return remoteView;
   }, [mode, gameState, mySeat, remoteView]);
+
+  // Tricks won per seat (also shown as pips in the seat badges).
+  const tricksWon = useMemo(() => {
+    const won: [number, number, number, number] = [0, 0, 0, 0];
+    if (view) {
+      for (const trick of view.completedTricks) {
+        if (trick.winner !== null) won[trick.winner]++;
+      }
+    }
+    return won;
+  }, [view]);
+
+  // Solo live eyes: only eyes that are certainly mine (own tricks plus the
+  // public partner once revealed). Never guesses at the hidden partner.
+  const myTeamPoints = useMemo(() => {
+    if (!view || mode !== 'solo' || !showEyesInSolo) return null;
+    let pts = 0;
+    for (const t of view.completedTricks) {
+      if (t.winner === mySeat || (view.publicPartnerSeat !== null && t.winner === view.publicPartnerSeat)) {
+        pts += t.points;
+      }
+    }
+    return pts;
+  }, [mode, showEyesInSolo, view, mySeat]);
+
+  useEffect(() => {
+    if (!showQuickChat) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowQuickChat(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [showQuickChat]);
 
   if (!view) {
     return (
       <div className="min-h-dvh wirtshaus-felt flex items-center justify-center p-6 text-stone-200">
-        <div className="oak-panel rounded-2xl p-6 text-center space-y-3 max-w-sm">
+        <div className="oak-panel rounded-3xl p-6 text-center space-y-4 max-w-sm">
           <p className="text-base font-medium">Verbindung zum Spieltisch wird hergestellt…</p>
-          <button
-            type="button"
-            onClick={leaveTable}
-            className="px-4 py-2.5 min-h-[44px] rounded-xl bg-white/10 text-sm text-white hover:bg-white/15"
-          >
+          <button type="button" onClick={leaveTable} className="btn-ghost">
             Zurück zur Lobby
           </button>
         </div>
@@ -93,32 +138,15 @@ export const GameTable: React.FC = () => {
     );
   }
 
-  // Relative positions around the table: 0=Bottom (Me), 1=Left, 2=Top, 3=Right
-  const relSeat = (offset: 0 | 1 | 2 | 3): SeatIndex =>
-    ((mySeat + offset) % 4) as SeatIndex;
-
+  const relSeat = (offset: 0 | 1 | 2 | 3): SeatIndex => ((mySeat + offset) % 4) as SeatIndex;
   const leftSeat = relSeat(1);
   const topSeat = relSeat(2);
   const rightSeat = relSeat(3);
 
   const activeTrick = displayedTrick ?? view.currentTrick;
   const isMyTurn = view.currentTurn === mySeat && !displayedTrick && view.phase !== 'finished';
+  const myTurnName = seats[view.currentTurn]?.name ?? '';
   const legalCardIds = new Set(view.legalCards.map((c) => c.id));
-
-  // Solo live eyes count for human & partner
-  const myTeamPoints = useMemo(() => {
-    if (mode !== 'solo' || !showEyesInSolo) return null;
-    let pts = 0;
-    for (const t of view.completedTricks) {
-      if (
-        t.winner === mySeat ||
-        (view.publicPartnerSeat !== null && t.winner === view.publicPartnerSeat)
-      ) {
-        pts += t.points;
-      }
-    }
-    return pts;
-  }, [mode, showEyesInSolo, view.completedTricks, mySeat, view.publicPartnerSeat]);
 
   const contractBanner = view.contract
     ? formatContractName(view.contract)
@@ -129,15 +157,41 @@ export const GameTable: React.FC = () => {
         : 'Ansage läuft';
 
   const knockCount = view.knockDecisions.filter((k) => k === true).length;
-
-  const playForSeat = (seat: SeatIndex) =>
-    activeTrick.plays.find((p) => p.seat === seat) ?? null;
+  const playForSeat = (seat: SeatIndex) => activeTrick.plays.find((p) => p.seat === seat) ?? null;
 
   const handlePlayCard = (cardId: string) => {
     if (!isMyTurn || view.phase !== 'playing') return;
     if (!legalCardIds.has(cardId)) return;
     dispatchHumanAction({type: 'PLAY_CARD', seat: mySeat, cardId});
   };
+
+  // Why is only a subset of my hand playable right now? (Farb-/Trumpfzwang, Ruf-Sau)
+  const legalRestrictionHint = ((): string | null => {
+    if (!isMyTurn || view.phase !== 'playing' || view.myHand.length <= 1) return null;
+    if (view.legalCards.length === 0 || view.legalCards.length >= view.myHand.length) return null;
+    const trick = view.currentTrick;
+    if (trick.plays.length === 0) return 'Ruf-Sau-Regel schränkt dein Ausspiel ein.';
+    const contract = view.contract;
+    if (!contract) return null;
+    const leadCard = trick.plays[0].card;
+    const calledSuit = contract.type === 'sauspiel' ? contract.calledSuit : null;
+    const holdsLockedAce =
+      calledSuit !== null &&
+      !view.calledAcePlayed &&
+      !view.calledAceEscaped &&
+      view.myHand.some((c) => c.suit === calledSuit && c.rank === 'sau');
+    let reason = 'Nur diese Karte ist erlaubt';
+    if (calledSuit && holdsLockedAce && !isTrump(leadCard, contract) && leadCard.suit === calledSuit) {
+      reason = 'Die gerufene Sau muss zugegeben werden';
+    } else if (isTrump(leadCard, contract)) {
+      reason = 'Trumpfzwang — Trumpf muss folgen';
+    } else if (view.myHand.some((c) => c.suit === leadCard.suit && !isTrump(c, contract))) {
+      reason = 'Farbzwang — Ledfarbe muss bedient werden';
+    } else if (holdsLockedAce) {
+      reason = 'Ruf-Sau darf nicht geschmiert werden';
+    }
+    return `${reason} (${view.legalCards.length} von ${view.myHand.length} Karten)`;
+  })();
 
   const renderSeatBadge = (seatIdx: SeatIndex, compact = false) => {
     const meta = seats[seatIdx];
@@ -149,35 +203,49 @@ export const GameTable: React.FC = () => {
     const score = scores[seatIdx];
     const bubble = quickBubbles[seatIdx];
     const cardCount = view.otherHandCounts[seatIdx];
+    const won = tricksWon[seatIdx];
+    const isSelf = seatIdx === mySeat;
+    const initial = (meta?.name?.trim().charAt(0) ?? '?').toUpperCase();
+
+    // Mini card backs for every opponent (also on small phones), scaled to fit.
+    const backCount = Math.min(cardCount, 8);
+    const backScale = compact ? 0.34 : 0.5;
+    const backStep = compact ? 9 : 13;
+    const backHeight = compact ? 24 : 34;
+    const backWidth = backCount > 0 ? Math.round(backStep * (backCount - 1) + 44 * backScale) : 0;
 
     return (
       <div className="relative flex flex-col items-center gap-1">
         {bubble && (
-          <motion.div
-            initial={{opacity: 0, y: 6}}
-            animate={{opacity: 1, y: 0}}
-            exit={{opacity: 0}}
-            className="absolute -top-9 z-30 px-2.5 py-1 rounded-lg bg-amber-500 text-stone-950 text-xs font-semibold whitespace-nowrap shadow-lg"
-          >
+          <div className="absolute -top-9 z-40 px-2.5 py-1 rounded-lg bg-brass-500 text-stone-950 text-xs font-semibold whitespace-nowrap shadow-lg">
             {bubble.text}
-          </motion.div>
+          </div>
         )}
 
         <div
+          title={meta?.name}
           className={[
-            'px-2.5 py-1.5 rounded-xl backdrop-blur-md transition-colors border text-left',
-            compact ? 'min-w-[88px] max-w-[116px]' : 'min-w-[118px] max-w-[160px]',
+            'rounded-2xl backdrop-blur-md border transition-all',
+            compact ? 'w-[80px] sm:w-[128px] px-1.5 sm:px-2.5 py-1.5' : 'min-w-[148px] max-w-[200px] px-3 py-2',
             isTurn
-              ? 'bg-amber-950/85 border-amber-400 shadow-[0_0_14px_rgba(245,158,11,0.35)]'
-              : 'bg-black/45 border-white/12',
+              ? 'turn-live bg-brass-700/40 border-brass-400/80 shadow-[0_0_16px_rgba(245,192,78,0.3)]'
+              : 'bg-black/50 border-white/15',
           ].join(' ')}
         >
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-xs font-semibold text-white truncate">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              aria-hidden="true"
+              className={`flex items-center justify-center rounded-full border font-display font-bold shrink-0 ${
+                compact ? 'w-6 h-6 text-[11px]' : 'w-8 h-8 text-sm'
+              } ${AVATAR_CLASSES[seatIdx]}`}
+            >
+              {initial}
+            </span>
+            <span className={`font-semibold text-white truncate ${compact ? 'text-[11px] sm:text-xs' : 'text-sm'}`}>
               {meta?.name ?? `Spieler ${seatIdx + 1}`}
             </span>
             <span
-              className={`font-mono-num text-xs font-bold shrink-0 ${
+              className={`ml-auto font-mono-num font-bold shrink-0 ${compact ? 'text-[11px] sm:text-xs' : 'text-sm'} ${
                 score > 0 ? 'text-emerald-300' : score < 0 ? 'text-rose-300' : 'text-stone-300'
               }`}
             >
@@ -185,43 +253,34 @@ export const GameTable: React.FC = () => {
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 text-[10px] text-stone-300 mt-0.5 truncate">
-            {isDealer && <span>Geber</span>}
-            {isDeclarer && (
-              <>
-                {isDealer && <span aria-hidden="true">·</span>}
-                <span className="text-amber-300 font-semibold">Spieler</span>
-              </>
+          <div className="flex flex-wrap items-center gap-1 mt-1">
+            {isDealer && <span className="chip">Geber</span>}
+            {isDeclarer && <span className="chip !text-brass-200 !border-brass-400/40">Spieler</span>}
+            {isPartner && <span className="chip !text-emerald-200 !border-emerald-400/30">Partner</span>}
+            {knocked && <span className="chip !text-brass-200">Klopft</span>}
+            {meta && !meta.connected && !meta.isBot && (
+              <span className="chip !text-rose-200 !border-rose-400/40">Bot-Vertretung</span>
             )}
-            {isPartner && (
-              <>
-                {(isDealer || isDeclarer) && <span aria-hidden="true">·</span>}
-                <span className="text-emerald-300 font-semibold">Partner</span>
-              </>
-            )}
-            {knocked && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="text-amber-200">Klopft</span>
-              </>
-            )}
-            {!meta?.connected && !meta?.isBot && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="text-rose-300">Bot-Vertretung</span>
-              </>
-            )}
-            {!isDealer && !isDeclarer && !isPartner && !knocked && (
-              <span>{cardCount} Karten</span>
-            )}
+            {isTurn && <span className="chip !text-brass-200 !border-brass-400/50">am Zug</span>}
           </div>
+
+          {!isSelf && (
+            <div className={`font-mono-num text-stone-400 mt-1 ${compact ? 'text-[9px] sm:text-[10px]' : 'text-[11px]'}`}>
+              {cardCount} Karten · {won} {won === 1 ? 'Stich' : 'Stiche'}
+            </div>
+          )}
         </div>
 
-        {/* Mini card backs for top opponent on larger screens */}
-        {seatIdx === topSeat && (
-          <div className="hidden sm:flex items-center -space-x-6 mt-0.5">
-            {Array.from({length: Math.min(cardCount, 8)}).map((_, idx) => (
-              <CardBack key={idx} size="xs" className="scale-75 origin-top" />
+        {!isSelf && backCount > 0 && (
+          <div aria-hidden="true" className="relative" style={{width: backWidth, height: backHeight}}>
+            {Array.from({length: backCount}).map((_, i) => (
+              <div
+                key={i}
+                className="absolute top-0 origin-top-left"
+                style={{left: i * backStep, transform: `scale(${backScale})`, zIndex: i + 1}}
+              >
+                <CardBack size="xs" />
+              </div>
             ))}
           </div>
         )}
@@ -229,93 +288,121 @@ export const GameTable: React.FC = () => {
     );
   };
 
-  const renderTrickSlot = (seatIdx: SeatIndex, slotClass: string) => {
+  const renderTrickSlot = (seatIdx: SeatIndex, positionClass: string) => {
     const play = playForSeat(seatIdx);
-    const isTrickWinner = activeTrick.winner === seatIdx;
+    const isTrickWinner = activeTrick.winner === seatIdx && activeTrick.plays.length === 4;
     return (
-      <div className={`flex items-center justify-center ${slotClass}`}>
+      <div className={`absolute ${positionClass} z-10`}>
         <AnimatePresence mode="popLayout">
           {play ? (
             <motion.div
               key={play.card.id}
-              initial={{opacity: 0, scale: 0.72, y: seatIdx === mySeat ? 28 : -16}}
+              initial={{opacity: 0, scale: 0.72, y: seatIdx === mySeat ? 26 : -14}}
               animate={{opacity: 1, scale: 1, y: 0}}
               exit={{opacity: 0, scale: 0.75}}
               transition={{duration: 0.18, ease: [0.16, 1, 0.3, 1]}}
-              className="relative"
             >
-              <BavarianCard
-                card={play.card}
-                size="sm"
-                playable={false}
-                highlighted={isTrickWinner}
-              />
+              <BavarianCard card={play.card} size="sm" playable={false} highlighted={isTrickWinner} />
             </motion.div>
           ) : (
-            <div className="w-12 h-16 sm:w-14 sm:h-20 rounded-lg border border-white/10 bg-black/15" />
+            <div className="w-14 h-20 sm:w-16 sm:h-24 rounded-lg border border-dashed border-white/12 bg-white/[0.03]" />
           )}
         </AnimatePresence>
       </div>
     );
   };
 
+  const bidValue = (bid: BidOption) => bidValueLabel(bid, view.tariff);
+
   const renderBiddingControls = () => {
     const sauspiels = view.legalBids.filter(
       (b): b is Extract<BidOption, {type: 'sauspiel'}> => b.type === 'sauspiel',
     );
     const hasPass = view.legalBids.some((b) => b.type === 'pass');
-    const soloOrSpecial = view.legalBids.filter(
-      (b) => b.type !== 'pass' && b.type !== 'sauspiel',
-    );
+    const soloOrSpecial = view.legalBids
+      .filter((b) => b.type !== 'pass' && b.type !== 'sauspiel')
+      .sort((a, b) => getBidClassRank(b) - getBidClassRank(a));
 
     const isHintMatch = (b: BidOption) =>
       hintBid !== null && JSON.stringify(hintBid) === JSON.stringify(b);
 
+    const passButton = (extraClass = '') => (
+      <button
+        type="button"
+        onClick={() => dispatchHumanAction({type: 'BID', seat: mySeat, bid: {type: 'pass'}})}
+        className={`btn-ghost whitespace-nowrap ${hintBid?.type === 'pass' ? '!ring-2 !ring-brass-400' : ''} ${extraClass}`}
+      >
+        Weiter
+      </button>
+    );
+
+    const bidButton = (bid: BidOption) => {
+      const isSie = bid.type === 'sie';
+      return (
+        <button
+          key={formatBidShort(bid)}
+          type="button"
+          onClick={() => dispatchHumanAction({type: 'BID', seat: mySeat, bid})}
+          className={[
+            'inline-flex items-center gap-1.5 px-3 py-2.5 min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold text-white whitespace-nowrap transition-all active:scale-[0.98]',
+            isSie
+              ? 'bg-gradient-to-b from-brass-500 to-brass-700 border border-brass-200/50 shadow-[0_6px_18px_rgba(245,192,78,0.35)]'
+              : 'bg-brass-700/90 hover:bg-brass-600 border border-brass-400/25',
+            isHintMatch(bid) ? 'ring-2 ring-white' : '',
+          ].join(' ')}
+        >
+          {isSie && <Trophy className="w-4 h-4 shrink-0" />}
+          {bid.type === 'farbsolo' && <SuitIcon suit={bid.suit} className="w-4 h-4 shrink-0" />}
+          <span>{formatBidShort(bid)}</span>
+          <span className="font-mono-num text-[10px] opacity-75 shrink-0">{bidValue(bid)}</span>
+        </button>
+      );
+    };
+
     return (
-      <div className="oak-panel rounded-2xl p-3 sm:p-4 max-w-xl w-full mx-auto space-y-2.5 shadow-2xl">
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-xs sm:text-sm font-semibold text-white">
-            {view.highestBid
-              ? `Überbieten (${formatBidShort(view.highestBid)} von ${seats[view.highestBidder!]?.name})`
-              : 'Dein Spiel ansagen'}
+      <div className="oak-panel rounded-3xl p-3 sm:p-4 max-w-xl w-full mx-auto space-y-2.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-xs sm:text-sm font-semibold text-white truncate">
+              {view.highestBid
+                ? `Überbieten (${formatBidShort(view.highestBid)} von ${seats[view.highestBidder!]?.name})`
+                : 'Dein Spiel ansagen'}
+            </div>
+            <div className="text-[11px] text-stone-400 truncate">
+              {soloOrSpecial.length > 0
+                ? `${soloOrSpecial.length} höhere Ansage${soloOrSpecial.length === 1 ? '' : 'n'} möglich`
+                : 'Nur Rufen oder Weiter möglich'}
+            </div>
           </div>
-          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-black/35">
+          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-black/35 shrink-0" role="tablist" aria-label="Ansagen auswählen">
             <button
               type="button"
+              role="tab"
+              aria-selected={bidTab === 'main'}
               onClick={() => setBidTab('main')}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap ${
-                bidTab === 'main' ? 'bg-amber-600 text-white' : 'text-stone-300'
+              className={`px-2.5 py-1.5 min-h-[36px] text-xs font-medium rounded-md whitespace-nowrap ${
+                bidTab === 'main' ? 'bg-brass-600 text-white' : 'text-stone-300'
               }`}
             >
-              Rufen & Weiter
+              Rufen &amp; Weiter
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={bidTab === 'solo'}
               onClick={() => setBidTab('solo')}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap ${
-                bidTab === 'solo' ? 'bg-amber-600 text-white' : 'text-stone-300'
+              className={`px-2.5 py-1.5 min-h-[36px] text-xs font-medium rounded-md whitespace-nowrap ${
+                bidTab === 'solo' ? 'bg-brass-600 text-white' : 'text-stone-300'
               }`}
             >
-              Wenz & Solo
+              Wenz &amp; Solo
             </button>
           </div>
         </div>
 
         {bidTab === 'main' ? (
           <div className="flex flex-wrap items-center gap-2">
-            {hasPass && (
-              <button
-                type="button"
-                onClick={() =>
-                  dispatchHumanAction({type: 'BID', seat: mySeat, bid: {type: 'pass'}})
-                }
-                className={`px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-semibold bg-white/10 hover:bg-white/15 text-stone-100 whitespace-nowrap ${
-                  hintBid?.type === 'pass' ? 'ring-2 ring-amber-400' : ''
-                }`}
-              >
-                Weiter
-              </button>
-            )}
+            {hasPass && passButton()}
             {NON_HERZ_SUITS.map((suit) => {
               const bid = sauspiels.find((b) => b.calledSuit === suit);
               return (
@@ -323,45 +410,39 @@ export const GameTable: React.FC = () => {
                   key={suit}
                   type="button"
                   disabled={!bid}
-                  onClick={() =>
-                    bid && dispatchHumanAction({type: 'BID', seat: mySeat, bid})
-                  }
+                  title={bid ? undefined : 'Nicht möglich (Sau auf der Hand, keine Karte der Farbe oder schon überboten)'}
+                  onClick={() => bid && dispatchHumanAction({type: 'BID', seat: mySeat, bid})}
                   className={[
-                    'flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl text-sm font-semibold transition-colors whitespace-nowrap',
+                    'inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl text-sm font-semibold transition-all whitespace-nowrap active:scale-[0.98]',
                     bid
-                      ? 'bg-emerald-700 hover:bg-emerald-600 text-white'
-                      : 'bg-white/5 text-stone-500 cursor-not-allowed',
-                    bid && isHintMatch(bid) ? 'ring-2 ring-amber-400' : '',
+                      ? 'bg-felt-700 hover:bg-felt-600 text-white border border-emerald-300/25'
+                      : 'bg-white/5 text-stone-500 cursor-not-allowed border border-white/5',
+                    bid && isHintMatch(bid) ? 'ring-2 ring-brass-400' : '',
                   ].join(' ')}
                 >
-                  <SuitIcon suit={suit} className="w-4 h-4" />
+                  <SuitIcon suit={suit} className="w-4 h-4 shrink-0" />
                   <span>{SUIT_LABELS[suit]}-Sau</span>
+                  {bid && <span className="font-mono-num text-[10px] opacity-75">{bidValue(bid)}</span>}
                 </button>
               );
             })}
           </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-2 max-h-36 overflow-y-auto">
-            {soloOrSpecial.length === 0 ? (
-              <span className="text-xs text-stone-400 py-2">
-                Keine höhere Wenz- oder Solo-Ansage möglich.
-              </span>
-            ) : (
-              soloOrSpecial.map((bid, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() =>
-                    dispatchHumanAction({type: 'BID', seat: mySeat, bid})
-                  }
-                  className={`flex items-center gap-1.5 px-3 py-2.5 min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold bg-amber-700/90 hover:bg-amber-600 text-white whitespace-nowrap ${
-                    isHintMatch(bid) ? 'ring-2 ring-white' : ''
-                  }`}
-                >
-                  {bid.type === 'farbsolo' && <SuitIcon suit={bid.suit} className="w-4 h-4" />}
-                  <span>{formatBidShort(bid)}</span>
-                </button>
-              ))
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2 max-h-40 overflow-y-auto tabular-scroll pr-0.5">
+              {soloOrSpecial.length === 0 ? (
+                <span className="text-xs text-stone-400 py-2">
+                  Keine höhere Wenz- oder Solo-Ansage möglich.
+                </span>
+              ) : (
+                soloOrSpecial.map((bid) => bidButton(bid))
+              )}
+            </div>
+            {hasPass && (
+              <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2">
+                <span className="text-[11px] text-stone-400">Kein Spiel gefunden?</span>
+                {passButton()}
+              </div>
             )}
           </div>
         )}
@@ -369,21 +450,30 @@ export const GameTable: React.FC = () => {
     );
   };
 
+  const firstNonTrumpIdx = view.myHand.findIndex((c) => !isTrump(c, view.contract));
+  const statusText = isMyTurn
+    ? view.phase === 'playing'
+      ? 'Du bist dran — Karte wählen'
+      : 'Du bist am Zug'
+    : displayedTrick && activeTrick.winner !== null
+      ? `Stich an ${seats[activeTrick.winner]?.name ?? ''}`
+      : `Am Zug: ${myTurnName}`;
+
   return (
     <div className="h-dvh w-full wirtshaus-felt flex flex-col overflow-hidden select-none">
-      {/* Compact Top Bar (<= 10% mobile height) */}
-      <header className="pt-safe shrink-0 h-12 sm:h-14 px-3 sm:px-5 flex items-center justify-between gap-2 bg-black/35 border-b border-white/10 backdrop-blur-md z-20">
-        <div className="flex items-center gap-2 min-w-0">
+      <header className="pt-safe shrink-0 min-h-12 px-2 sm:px-4 py-1.5 flex items-center justify-between gap-2 bg-black/35 border-b border-white/10 backdrop-blur-md z-30">
+        <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
             onClick={leaveTable}
             aria-label="Zurück zur Lobby"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-stone-200 hover:bg-white/10 transition-colors shrink-0"
+            title="Tisch verlassen"
+            className="icon-btn shrink-0"
           >
-            <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+            <ArrowLeft className="w-5 h-5" />
           </button>
           <div className="min-w-0">
-            <div className="text-xs sm:text-sm font-semibold text-white truncate">
+            <div className="text-xs sm:text-sm font-semibold text-white truncate" title={contractBanner}>
               {contractBanner}
             </div>
             <div className="flex items-center gap-1.5 text-[11px] text-stone-300 font-mono-num truncate">
@@ -391,7 +481,7 @@ export const GameTable: React.FC = () => {
               {knockCount > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="text-amber-300">{knockCount}× geklopft</span>
+                  <span className="text-brass-300">{knockCount}× geklopft</span>
                 </>
               )}
               {view.kontraBy !== null && (
@@ -403,7 +493,7 @@ export const GameTable: React.FC = () => {
               {view.reBy !== null && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="text-amber-300">Re</span>
+                  <span className="text-brass-300">Re</span>
                 </>
               )}
               {roomCode && (
@@ -416,94 +506,60 @@ export const GameTable: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowLastTrick(true)}
-            title="Letzter Stich"
-            aria-label="Letzter Stich"
-            className="min-h-[40px] min-w-[40px] sm:px-2.5 flex items-center justify-center gap-1.5 rounded-lg text-stone-200 hover:bg-white/10 text-xs font-medium whitespace-nowrap"
-          >
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button type="button" onClick={() => setShowLastTrick(true)} title="Letzter Stich" aria-label="Letzter Stich" className="icon-btn">
             <Layers className="w-4 h-4" />
-            <span className="hidden md:inline">Letzter Stich</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setShowHistory(true)}
-            title="Spielverlauf"
-            aria-label="Spielverlauf"
-            className="min-h-[40px] min-w-[40px] sm:px-2.5 flex items-center justify-center gap-1.5 rounded-lg text-stone-200 hover:bg-white/10 text-xs font-medium whitespace-nowrap"
-          >
+          <button type="button" onClick={() => setShowHistory(true)} title="Spielverlauf" aria-label="Spielverlauf" className="icon-btn">
             <History className="w-4 h-4" />
-            <span className="hidden md:inline">Verlauf</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setShowRules(true)}
-            title="Regeln & Kurztutorial"
-            aria-label="Regeln"
-            className="min-h-[40px] min-w-[40px] sm:px-2.5 flex items-center justify-center gap-1.5 rounded-lg text-stone-200 hover:bg-white/10 text-xs font-medium whitespace-nowrap"
-          >
+          <button type="button" onClick={() => setShowRules(true)} title="Regeln & Kurztutorial" aria-label="Regeln" className="icon-btn">
             <BookOpen className="w-4 h-4" />
-            <span className="hidden md:inline">Regeln</span>
           </button>
           <button
             type="button"
             onClick={toggleSound}
             title={soundEnabled ? 'Ton ausschalten' : 'Ton einschalten'}
             aria-label={soundEnabled ? 'Ton ausschalten' : 'Ton einschalten'}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-stone-200 hover:bg-white/10"
+            className="icon-btn"
           >
             {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-stone-400" />}
           </button>
         </div>
       </header>
 
-      {/* Main Wirtshaus Arena */}
-      <main className="flex-1 min-h-0 flex flex-col justify-between px-2 sm:px-6 py-2 relative">
-        {/* Top Opponent */}
-        <div className="flex justify-center pt-0.5 z-10">
-          {renderSeatBadge(topSeat)}
-        </div>
+      <main className="flex-1 min-h-0 flex flex-col px-2 sm:px-6 py-1.5 relative">
+        <div className="flex justify-center z-10 shrink-0 compact-height-scale-sm origin-top">{renderSeatBadge(topSeat)}</div>
 
-        {/* Middle Row: Left Opponent — Center Trick — Right Opponent */}
         <div className="flex-1 min-h-0 flex items-center justify-between gap-1 sm:gap-4 max-w-5xl w-full mx-auto relative">
-          <div className="shrink-0 z-10">{renderSeatBadge(leftSeat, true)}</div>
+          <div className="shrink-0 z-10 self-center compact-height-scale">{renderSeatBadge(leftSeat, true)}</div>
 
-          {/* Center Trick Diamond */}
-          <div className="flex-1 flex flex-col items-center justify-center relative min-h-[150px] sm:min-h-[210px]">
-            <div className="grid grid-cols-3 grid-rows-3 gap-1 sm:gap-2 w-[176px] h-[156px] sm:w-[230px] sm:h-[210px] items-center justify-items-center">
-              <div className="col-start-2 row-start-1">
-                {renderTrickSlot(topSeat, '')}
-              </div>
-              <div className="col-start-1 row-start-2">
-                {renderTrickSlot(leftSeat, '')}
-              </div>
-              <div className="col-start-2 row-start-2 flex items-center justify-center">
+          <div className="flex-1 min-w-0 flex items-center justify-center relative">
+            <div className="relative felt-oval compact-height-scale-sm rounded-[48%] w-[176px] h-[172px] sm:w-[236px] sm:h-[224px]">
+              {renderTrickSlot(topSeat, 'top-1 left-1/2 -translate-x-1/2')}
+              {renderTrickSlot(leftSeat, 'left-1 top-1/2 -translate-y-1/2')}
+              {renderTrickSlot(rightSeat, 'right-1 top-1/2 -translate-y-1/2')}
+              {renderTrickSlot(mySeat, 'bottom-1 left-1/2 -translate-x-1/2')}
+              <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-0">
                 {activeTrick.plays.length === 4 && activeTrick.winner !== null ? (
-                  <div className="px-2 py-1 rounded-lg bg-amber-500/90 text-stone-950 text-[11px] font-bold font-mono-num shadow">
+                  <div className="px-2.5 py-1 rounded-full bg-brass-500 text-stone-950 text-[11px] font-bold font-mono-num shadow-lg whitespace-nowrap">
                     +{activeTrick.points}
                   </div>
                 ) : (
-                  <div className="w-2.5 h-2.5 rounded-full bg-amber-400/30" />
+                  <div className="px-2 py-0.5 rounded-full bg-black/30 border border-white/10 text-[10px] font-mono-num text-stone-300 whitespace-nowrap">
+                    Stich {Math.min(view.completedTricks.length + 1, 8)}/8
+                  </div>
                 )}
-              </div>
-              <div className="col-start-3 row-start-2">
-                {renderTrickSlot(rightSeat, '')}
-              </div>
-              <div className="col-start-2 row-start-3">
-                {renderTrickSlot(mySeat, '')}
               </div>
             </div>
 
-            {/* Deal / Redeal / Connection Toast */}
             <AnimatePresence>
               {(dealBanner || redealBanner || (mode === 'multiplayer' && connectionStatus === 'connecting')) && (
                 <motion.div
                   initial={{opacity: 0, y: 8}}
                   animate={{opacity: 1, y: 0}}
                   exit={{opacity: 0}}
-                  className="absolute bottom-0 px-3.5 py-1.5 rounded-xl bg-black/75 border border-amber-400/30 text-xs font-medium text-amber-200 shadow-lg whitespace-nowrap"
+                  className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-xl bg-black/80 border border-brass-400/30 text-xs font-medium text-brass-200 shadow-lg whitespace-nowrap z-20"
                 >
                   {redealBanner ?? dealBanner ?? 'Verbindung zum Raum wird aufgebaut…'}
                 </motion.div>
@@ -511,40 +567,37 @@ export const GameTable: React.FC = () => {
             </AnimatePresence>
           </div>
 
-          <div className="shrink-0 z-10">{renderSeatBadge(rightSeat, true)}</div>
+          <div className="shrink-0 z-10 self-center compact-height-scale">{renderSeatBadge(rightSeat, true)}</div>
         </div>
 
-        {/* Ergonomic Bottom Thumb Zone: Prompts + Learning Aids + Player Hand */}
-        <div className="shrink-0 flex flex-col items-center gap-2 pb-safe z-20">
-          {/* Hint Reason Banner */}
+        <div className="shrink-0 flex flex-col items-center gap-1.5 pb-safe z-20">
           {hintReason && (
-            <div className="px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/40 text-xs text-amber-100 text-center max-w-md">
-              {hintReason}
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-brass-500/15 border border-brass-400/40 text-xs text-brass-200 text-center max-w-md">
+              <span>{hintReason}</span>
+              <button type="button" onClick={clearHint} aria-label="Tipp schließen" className="shrink-0 text-brass-300 hover:text-white">
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 
-          {/* Phase Action Controls */}
           {isMyTurn && view.phase === 'knocking' && (
-            <div className="oak-panel rounded-2xl px-4 py-3 flex flex-wrap items-center justify-center gap-3 shadow-xl">
-              <span className="text-xs sm:text-sm font-medium text-stone-200">
+            <div className="oak-panel rounded-3xl px-4 py-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 shadow-xl max-w-xl w-full mx-auto">
+              <span className="text-xs sm:text-sm font-medium text-stone-200 text-center">
                 Mit diesen 4 Karten klopfen?
+                <span className="block text-[11px] text-stone-400 font-normal">Klopfen verdoppelt den Spielwert.</span>
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() =>
-                    dispatchHumanAction({type: 'KNOCK', seat: mySeat, knock: false})
-                  }
-                  className="px-4 py-2.5 min-h-[44px] rounded-xl bg-white/10 hover:bg-white/15 text-sm font-semibold text-white whitespace-nowrap"
+                  onClick={() => dispatchHumanAction({type: 'KNOCK', seat: mySeat, knock: false})}
+                  className="btn-ghost whitespace-nowrap"
                 >
                   Weiter
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    dispatchHumanAction({type: 'KNOCK', seat: mySeat, knock: true})
-                  }
-                  className="px-4 py-2.5 min-h-[44px] rounded-xl bg-amber-600 hover:bg-amber-500 text-sm font-semibold text-white whitespace-nowrap"
+                  onClick={() => dispatchHumanAction({type: 'KNOCK', seat: mySeat, knock: true})}
+                  className="btn-primary whitespace-nowrap"
                 >
                   Klopfen (×2)
                 </button>
@@ -555,34 +608,26 @@ export const GameTable: React.FC = () => {
           {isMyTurn && view.phase === 'bidding' && renderBiddingControls()}
 
           {isMyTurn && view.phase === 'kontra' && (
-            <div className="oak-panel rounded-2xl px-4 py-3 flex flex-wrap items-center justify-center gap-3 shadow-xl">
-              <span className="text-xs sm:text-sm font-medium text-stone-200">
+            <div className="oak-panel rounded-3xl px-4 py-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 shadow-xl max-w-xl w-full mx-auto">
+              <span className="text-xs sm:text-sm font-medium text-stone-200 text-center">
                 {view.canKontra ? 'Kontra geben (×2)?' : 'Re auf Kontra geben (×2)?'}
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() =>
-                    dispatchHumanAction({
-                      type: view.canKontra ? 'KONTRA' : 'RE',
-                      seat: mySeat,
-                      call: false,
-                    })
+                    dispatchHumanAction({type: view.canKontra ? 'KONTRA' : 'RE', seat: mySeat, call: false})
                   }
-                  className="px-4 py-2.5 min-h-[44px] rounded-xl bg-white/10 hover:bg-white/15 text-sm font-semibold text-white whitespace-nowrap"
+                  className="btn-ghost whitespace-nowrap"
                 >
                   Weiter
                 </button>
                 <button
                   type="button"
                   onClick={() =>
-                    dispatchHumanAction({
-                      type: view.canKontra ? 'KONTRA' : 'RE',
-                      seat: mySeat,
-                      call: true,
-                    })
+                    dispatchHumanAction({type: view.canKontra ? 'KONTRA' : 'RE', seat: mySeat, call: true})
                   }
-                  className="px-4 py-2.5 min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 text-sm font-semibold text-white whitespace-nowrap"
+                  className="btn-danger whitespace-nowrap"
                 >
                   {view.canKontra ? 'Kontra!' : 'Re!'}
                 </button>
@@ -590,22 +635,22 @@ export const GameTable: React.FC = () => {
             </div>
           )}
 
-          {/* Status & Learning/Chat Strip */}
-          <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+          {legalRestrictionHint && (
+            <div className="px-3 py-1 rounded-lg bg-black/45 border border-white/12 text-[11px] text-stone-200 text-center max-w-md">
+              {legalRestrictionHint}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-center gap-1.5 text-xs">
             <div
-              className={`px-3 py-1 rounded-lg border ${
+              aria-live="polite"
+              className={`px-3 py-1.5 min-h-[32px] inline-flex items-center rounded-lg border whitespace-nowrap ${
                 isMyTurn
-                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 font-semibold'
-                  : 'bg-black/35 border-white/10 text-stone-300'
+                  ? 'turn-live bg-brass-500/20 border-brass-400/60 text-brass-200 font-semibold'
+                  : 'bg-black/40 border-white/12 text-stone-300'
               }`}
             >
-              {isMyTurn
-                ? view.phase === 'playing'
-                  ? 'Du bist dran — Karte wählen'
-                  : 'Du bist am Zug'
-                : displayedTrick && activeTrick.winner !== null
-                  ? `Stich an ${seats[activeTrick.winner]?.name ?? ''}`
-                  : `Am Zug: ${seats[view.currentTurn]?.name ?? ''}`}
+              {statusText}
             </div>
 
             {mode === 'solo' && (
@@ -614,16 +659,17 @@ export const GameTable: React.FC = () => {
                   type="button"
                   onClick={requestHint}
                   disabled={!isMyTurn}
-                  className="min-h-[36px] px-2.5 py-1 rounded-lg bg-black/40 border border-white/12 text-stone-200 hover:bg-white/10 disabled:opacity-40 flex items-center gap-1 whitespace-nowrap"
+                  className="btn-ghost !min-h-[32px] !px-2.5 !text-xs disabled:opacity-40"
                 >
-                  <Lightbulb className="w-3.5 h-3.5 text-amber-300" />
+                  <Lightbulb className="w-3.5 h-3.5 text-brass-300" />
                   <span>{view.phase === 'bidding' ? 'Spielvorschlag' : 'Tipp'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={undoLastHumanMove}
-                  disabled={soloSnapshots.length === 0}
-                  className="min-h-[36px] px-2.5 py-1 rounded-lg bg-black/40 border border-white/12 text-stone-200 hover:bg-white/10 disabled:opacity-40 flex items-center gap-1 whitespace-nowrap"
+                  disabled={soloSnapshots.length === 0 || view.phase === 'finished'}
+                  title={view.phase === 'finished' ? 'Nach der Abrechnung nicht mehr möglich' : 'Letzten Zug zurücknehmen'}
+                  className="btn-ghost !min-h-[32px] !px-2.5 !text-xs disabled:opacity-40"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Zurück</span>
@@ -631,7 +677,8 @@ export const GameTable: React.FC = () => {
                 <button
                   type="button"
                   onClick={toggleShowEyes}
-                  className="min-h-[36px] px-2.5 py-1 rounded-lg bg-black/40 border border-white/12 text-stone-200 hover:bg-white/10 flex items-center gap-1 font-mono-num whitespace-nowrap"
+                  title="Nur sicher bekannte Augen (eigene Stiche + bekannter Partner)"
+                  className="btn-ghost !min-h-[32px] !px-2.5 !text-xs font-mono-num"
                 >
                   {showEyesInSolo ? (
                     <>
@@ -652,113 +699,91 @@ export const GameTable: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowQuickChat((v) => !v)}
-                className="min-h-[36px] px-2.5 py-1 rounded-lg bg-black/40 border border-white/12 text-stone-200 hover:bg-white/10 flex items-center gap-1 whitespace-nowrap"
+                aria-expanded={showQuickChat}
+                className="btn-ghost !min-h-[32px] !px-2.5 !text-xs"
               >
                 <MessageSquare className="w-3.5 h-3.5" />
                 <span>Spruch</span>
               </button>
               {showQuickChat && (
-                <div className="absolute bottom-10 right-0 oak-panel rounded-xl p-1.5 flex flex-col gap-1 min-w-[140px] shadow-2xl z-30">
-                  {QUICK_PHRASES.map((phrase) => (
-                    <button
-                      key={phrase}
-                      type="button"
-                      onClick={() => {
-                        sendQuickMessage(phrase);
-                        setShowQuickChat(false);
-                      }}
-                      className="px-3 py-2 text-left text-xs text-stone-100 hover:bg-white/10 rounded-lg whitespace-nowrap"
-                    >
-                      {phrase}
-                    </button>
-                  ))}
-                </div>
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setShowQuickChat(false)} aria-hidden="true" />
+                  <div className="absolute bottom-10 right-0 oak-panel rounded-2xl p-1.5 flex flex-col gap-1 min-w-[150px] shadow-2xl z-40">
+                    {QUICK_PHRASES.map((phrase) => (
+                      <button
+                        key={phrase}
+                        type="button"
+                        onClick={() => {
+                          sendQuickMessage(phrase);
+                          setShowQuickChat(false);
+                        }}
+                        className="px-3 py-2.5 min-h-[40px] text-left text-xs text-stone-100 hover:bg-white/10 rounded-lg whitespace-nowrap"
+                      >
+                        {phrase}
+                      </button>
+                    ))}
+                  </div>
+                </>
               )}
             </div>
           </div>
 
-          {/* Human Player Hand Fan */}
-          <div className="w-full flex items-end justify-center pt-1 pb-1">
-            <div className="flex items-end justify-center">
+          <div className="w-full flex items-end justify-center pt-1 px-1">
+            <div className="flex items-end justify-center max-w-full compact-height-scale origin-bottom">
               {view.myHand.map((card, idx) => {
                 const isPlayingPhase = view.phase === 'playing';
-                const canPlayThis =
-                  isMyTurn && isPlayingPhase && legalCardIds.has(card.id);
-                const isLocked =
-                  isMyTurn && isPlayingPhase && !legalCardIds.has(card.id);
+                const canPlayThis = isMyTurn && isPlayingPhase && legalCardIds.has(card.id);
+                const isLocked = isMyTurn && isPlayingPhase && !legalCardIds.has(card.id);
                 const isCardTrump = isTrump(card, view.contract);
-
                 return (
-                  <motion.div
-                    key={card.id}
-                    initial={{opacity: 0, y: 24}}
-                    animate={{opacity: 1, y: 0}}
-                    transition={{duration: 0.18, delay: idx * 0.025}}
-                    className={
-                      idx === 0
-                        ? ''
-                        : '-ml-[24px] sm:-ml-5 md:-ml-3 transition-all'
-                    }
-                    style={{zIndex: idx + 1}}
-                  >
-                    <BavarianCard
-                      card={card}
-                      size="md"
-                      playable={canPlayThis}
-                      disabled={isLocked}
-                      highlighted={hintCardId === card.id}
-                      isTrumpCard={isCardTrump}
-                      onClick={
-                        canPlayThis ? () => handlePlayCard(card.id) : undefined
-                      }
-                    />
-                  </motion.div>
+                  <React.Fragment key={card.id}>
+                    {idx === firstNonTrumpIdx && idx > 0 && (
+                      <div aria-hidden="true" className="w-2.5 sm:w-4 shrink-0 self-stretch flex items-end justify-center pb-2">
+                        <div className="w-px h-10 bg-gradient-to-t from-transparent via-brass-400/50 to-transparent" />
+                      </div>
+                    )}
+                    <motion.div
+                      initial={{opacity: 0, y: 24}}
+                      animate={{opacity: 1, y: 0}}
+                      transition={{duration: 0.18, delay: idx * 0.025}}
+                      className={idx === 0 ? 'shrink-0' : 'shrink-0 -ml-[24px] sm:-ml-5 md:-ml-3'}
+                      style={{zIndex: idx + 1}}
+                    >
+                      <BavarianCard
+                        card={card}
+                        size="md"
+                        playable={canPlayThis}
+                        disabled={isLocked}
+                        highlighted={hintCardId === card.id}
+                        isTrumpCard={isCardTrump}
+                        showPoints
+                        onClick={canPlayThis ? () => handlePlayCard(card.id) : undefined}
+                      />
+                    </motion.div>
+                  </React.Fragment>
                 );
               })}
             </div>
           </div>
 
-          {/* Self Seat Footer */}
-          <div className="flex items-center gap-3 text-xs text-stone-200">
-            <span className="font-semibold text-white">
-              {seats[mySeat]?.name ?? 'Du'}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono-num text-amber-300 font-semibold">
+          <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-stone-200 pb-0.5">
+            <span className="font-semibold text-white">{seats[mySeat]?.name ?? 'Du'}</span>
+            <span className="font-mono-num text-brass-300 font-semibold">
               {scores[mySeat] > 0 ? `+${scores[mySeat]}` : scores[mySeat]} Punkte
             </span>
-            {view.dealer === mySeat && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="text-stone-300">Geber</span>
-              </>
+            <span className="font-mono-num text-stone-400">{tricksWon[mySeat]} Stiche</span>
+            {view.dealer === mySeat && <span className="chip">Geber</span>}
+            {view.declarerSeat === mySeat && <span className="chip !text-brass-200 !border-brass-400/40">Spieler</span>}
+            {view.publicPartnerSeat === mySeat && (
+              <span className="chip !text-emerald-200 !border-emerald-400/30">Partner</span>
             )}
-            {view.declarerSeat === mySeat && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="text-amber-300 font-semibold">Spieler</span>
-              </>
-            )}
+            {view.knockDecisions[mySeat] === true && <span className="chip !text-brass-200">Klopft</span>}
           </div>
         </div>
       </main>
 
-      {/* Modals */}
-      <LastTrickModal
-        open={showLastTrick}
-        trick={view.lastTrick}
-        seats={seats}
-        onClose={() => setShowLastTrick(false)}
-      />
-
-      <HistoryModal
-        open={showHistory}
-        history={roundHistory}
-        scores={scores}
-        seats={seats}
-        onClose={() => setShowHistory(false)}
-      />
-
+      <LastTrickModal open={showLastTrick} trick={view.lastTrick} seats={seats} onClose={() => setShowLastTrick(false)} />
+      <HistoryModal open={showHistory} history={roundHistory} scores={scores} seats={seats} onClose={() => setShowHistory(false)} />
       <RulesModal open={showRules} onClose={() => setShowRules(false)} />
 
       {view.phase === 'finished' && view.result && !displayedTrick && (
@@ -770,11 +795,8 @@ export const GameTable: React.FC = () => {
           scores={scores}
           canTriggerNext={mode === 'solo' || isHost}
           onNextRound={() => {
-            if (mode === 'solo') {
-              startNextSoloRound();
-            } else if (mpNextRoundHandler) {
-              mpNextRoundHandler();
-            }
+            if (mode === 'solo') startNextSoloRound();
+            else if (mpNextRoundHandler) mpNextRoundHandler();
           }}
           onLeave={leaveTable}
         />
