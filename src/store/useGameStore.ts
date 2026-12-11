@@ -62,13 +62,20 @@ const STORAGE_KEYS = {
 function getOrCreatePlayerId(): string {
   if (typeof window === 'undefined') return 'local-player';
   try {
-    const existing = window.sessionStorage.getItem(STORAGE_KEYS.PLAYER_ID);
+    // Persistent across tabs/sessions (localStorage) so P2P reconnect keeps
+    // the same seat. Migrate an id left in sessionStorage by older builds.
+    const existing = window.localStorage.getItem(STORAGE_KEYS.PLAYER_ID);
     if (existing) return existing;
+    const legacy = window.sessionStorage.getItem(STORAGE_KEYS.PLAYER_ID);
+    if (legacy) {
+      window.localStorage.setItem(STORAGE_KEYS.PLAYER_ID, legacy);
+      return legacy;
+    }
     const generated =
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
         : `sk-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
-    window.sessionStorage.setItem(STORAGE_KEYS.PLAYER_ID, generated);
+    window.localStorage.setItem(STORAGE_KEYS.PLAYER_ID, generated);
     return generated;
   } catch {
     return `sk-${Math.random().toString(36).slice(2, 10)}`;
@@ -260,6 +267,7 @@ function clearAllTimers() {
 }
 
 const initialSettings = loadSavedSettings();
+const initialPlayerId = getOrCreatePlayerId();
 soundFx.setEnabled(initialSettings.soundEnabled);
 
 export const useGameStore = create<GameStoreState>((set, get) => {
@@ -268,6 +276,11 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     result: RoundResult,
     roundNumber: number,
   ): {scores: [number, number, number, number]; roundHistory: RoundHistoryItem[]} {
+    // Guard against double-recording (e.g. undo-after-finish followed by a
+    // replay to the same finish, or a host snapshot resumed mid-finish).
+    if (prev.roundHistory.some((h) => h.roundNumber === roundNumber)) {
+      return {scores: prev.scores, roundHistory: prev.roundHistory};
+    }
     const scores: [number, number, number, number] = [
       prev.scores[0] + result.pointDeltas[0],
       prev.scores[1] + result.pointDeltas[1],
@@ -348,6 +361,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
             displayedTrick: null,
             scores: updated.scores,
             roundHistory: updated.roundHistory,
+            soloSnapshots: [],
           });
         } else {
           set({displayedTrick: null});
@@ -398,6 +412,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           gameState: nextState,
           scores: updated.scores,
           roundHistory: updated.roundHistory,
+          soloSnapshots: [],
           hintCardId: null,
           hintBid: null,
           hintReason: null,
@@ -485,7 +500,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
   return {
     screen: 'home',
     mode: 'solo',
-    playerId: getOrCreatePlayerId(),
+    playerId: initialPlayerId,
     playerName: loadSavedName(),
     difficulty: initialSettings.difficulty,
     rules: initialSettings.rules,
@@ -494,7 +509,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     showEyesInSolo: initialSettings.showEyesInSolo,
     turnServers: loadTurnServers(),
 
-    seats: createSoloSeats(loadSavedName(), getOrCreatePlayerId(), initialSettings.difficulty),
+    seats: createSoloSeats(loadSavedName(), initialPlayerId, initialSettings.difficulty),
     mySeat: 0,
     scores: [0, 0, 0, 0],
     roundHistory: [],
@@ -633,6 +648,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         soloSnapshots: [],
         displayedTrick: null,
         redealBanner: null,
+        quickBubbles: {},
         dealBanner: 'Runde 1 · Karten ausgeteilt',
         hintCardId: null,
         hintBid: null,
@@ -722,6 +738,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     undoLastHumanMove: () => {
       const s = get();
       if (s.mode !== 'solo' || s.soloSnapshots.length === 0) return;
+      // Never undo across a recorded finish (scores/history already applied).
+      if (s.gameState?.phase === 'finished') return;
       clearAllTimers();
       const snapshots = [...s.soloSnapshots];
       const restored = snapshots.pop()!;

@@ -1,5 +1,5 @@
 import React, {useId} from 'react';
-import {Card, RANK_SHORT, SUIT_LABELS, Suit} from '../../engine/index.ts';
+import {Card, RANK_SHORT, SUIT_LABELS, Suit, getCardPoints} from '../../engine/index.ts';
 
 function renderSuitShapes(suit: Suit) {
   switch (suit) {
@@ -554,6 +554,7 @@ export interface BavarianCardProps {
   highlighted?: boolean;
   selected?: boolean;
   isTrumpCard?: boolean;
+  showPoints?: boolean;
   onClick?: () => void;
   className?: string;
 }
@@ -573,11 +574,18 @@ export const BavarianCard: React.FC<BavarianCardProps> = ({
   highlighted = false,
   selected = false,
   isTrumpCard = false,
+  showPoints = false,
   onClick,
   className = '',
 }) => {
   const shortRank = RANK_SHORT[card.rank];
-  const label = `${SUIT_LABELS[card.suit]} ${card.rank === 'sau' ? 'Sau' : shortRank}`;
+  const baseLabel = `${SUIT_LABELS[card.suit]} ${card.rank === 'sau' ? 'Sau' : shortRank}`;
+  const points = getCardPoints(card);
+  const label = disabled
+    ? `${baseLabel}, nicht spielbar`
+    : isTrumpCard
+      ? `${baseLabel}, Trumpf`
+      : baseLabel;
   const isTen = shortRank === '10';
   const canInteract = Boolean(onClick) && playable && !disabled;
   const InteractiveTag = canInteract || disabled ? 'button' : 'div';
@@ -600,7 +608,7 @@ export const BavarianCard: React.FC<BavarianCardProps> = ({
           : canInteract
             ? 'bg-[#FCF9F2] cursor-pointer border border-amber-400/75 shadow-[0_8px_18px_rgba(0,0,0,0.44)] -translate-y-1.5 hover:-translate-y-3.5 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-amber-400'
             : 'bg-[#FCF9F2] border border-stone-300 shadow-[0_4px_12px_rgba(0,0,0,0.35)]',
-        highlighted ? 'ring-3 ring-amber-400 -translate-y-3.5' : '',
+        highlighted ? 'ring-[3px] ring-amber-400 -translate-y-3.5' : '',
         selected ? 'ring-2 ring-emerald-400 -translate-y-2' : '',
         className,
       ].join(' ')}
@@ -615,12 +623,22 @@ export const BavarianCard: React.FC<BavarianCardProps> = ({
         {/* Subtle parchment inner border */}
         <div className="absolute inset-[3px] rounded-[7px] border border-amber-900/15 pointer-events-none" />
 
-        {/* Subtle gold corner dot if active Trump */}
+        {/* Brass bar along the top edge marks an active trump */}
         {isTrumpCard && !disabled && (
           <div
-            className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-amber-500/85 pointer-events-none"
-            title="Trumpf"
+            aria-hidden="true"
+            className="absolute inset-x-1.5 top-0 h-[3px] rounded-b-full bg-gradient-to-r from-brass-600 via-brass-300 to-brass-600 pointer-events-none"
           />
+        )}
+
+        {/* Eye value pill (hand cards only, on request) */}
+        {showPoints && points > 0 && !disabled && (
+          <div
+            aria-hidden="true"
+            className="absolute bottom-[5px] left-1/2 -translate-x-1/2 px-1.5 py-px rounded-full bg-stone-950/75 text-brass-300 text-[9px] font-bold font-mono-num leading-tight pointer-events-none"
+          >
+            {points}
+          </div>
         )}
 
         {/* Top-Left Corner Index */}

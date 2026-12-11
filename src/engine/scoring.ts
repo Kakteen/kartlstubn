@@ -353,7 +353,13 @@ function scoreRamsch(params: {
       jungfrauCount: 0,
       durchmarschSeat,
       perOpponentValue,
-      breakdown: [{label: 'Durchmarsch (Solo-Tarif)', amount: base}],
+      breakdown:
+        knockMult > 1
+          ? [
+              {label: 'Durchmarsch (Solo-Tarif)', amount: base},
+              {label: `Klopfen (×${knockMult})`, amount: base * (knockMult - 1)},
+            ]
+          : [{label: 'Durchmarsch (Solo-Tarif)', amount: base}],
       pointDeltas: deltas,
       summaryText: 'Durchmarsch im Ramsch! Alle 8 Stiche geholt.',
     };
